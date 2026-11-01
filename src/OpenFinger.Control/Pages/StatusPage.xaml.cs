@@ -4,6 +4,7 @@ public partial class StatusPage : UserControl
 {
     private bool _suppressAdvancedToggle;
     private bool _suppressControllerStyleEvents;
+    private bool _driverInstalled;
 
     public StatusPage()
     {
@@ -14,7 +15,16 @@ public partial class StatusPage : UserControl
     public void UpdateStatus(DiagnosticsDashboardState state)
     {
         ApplyCard(KitStatusBorder, KitStatusText, KitDetailText, state.OpenFingerKit, state.OpenFingerKitDetail);
-        ApplyCard(SteamVrStatusBorder, SteamVrStatusText, SteamVrDetailText, state.SteamVr, state.SteamVrDetail);
+        // SteamVR 卡片的底色由"驱动是否安装 + SteamVR 是否运行"决定：
+        //   已安装 + 运行中 = 绿色；已安装 + 未运行 = 默认深灰
+        //   未安装 + 运行中 = 橙色；未安装 + 未运行 = 红色
+        ApplyCard(
+            SteamVrStatusBorder,
+            SteamVrStatusText,
+            SteamVrDetailText,
+            state.SteamVr,
+            state.SteamVrDetail,
+            ResolveSteamVrCardTone(state.SteamVrRunning, state.DriverInstalled));
         ApplyCard(DeviceCommStatusBorder, DeviceCommStatusText, DeviceCommDetailText, state.DeviceComm, state.DeviceCommDetail);
 
         // OpenFingerKit 的独立开关：文案跟随实际进程状态，和 SteamVR 的启动流程无关。
@@ -22,7 +32,8 @@ public partial class StatusPage : UserControl
             ? "停止 OpenFingerKit"
             : "启动 OpenFingerKit";
 
-        UpdateDriverButton.Content = state.DriverActionLabel;
+        _driverInstalled = state.DriverInstalled;
+        UpdateDriverButton.Content = state.DriverInstalled ? "卸载驱动" : "安装驱动";
         FriendlyLogTextBox.Text = state.FriendlyLog;
         RawLogTextBox.Text = state.RawLog;
         UpdateControllerStyleEditors(state.ControllerStyle);
@@ -134,10 +145,30 @@ public partial class StatusPage : UserControl
     private async void OnUpdateDriverClick(object sender, RoutedEventArgs e)
     {
         var owner = GetOwnerWindow();
-        if (owner is not null)
+        if (owner is null)
+        {
+            return;
+        }
+
+        // 同一个按钮两个方向：已安装就卸载，没安装就安装。
+        if (_driverInstalled)
+        {
+            await owner.RemoveSteamVrDriverAsync();
+        }
+        else
         {
             await owner.UpdateSteamVrDriverAsync();
         }
+    }
+
+    private static UiTone ResolveSteamVrCardTone(bool steamVrRunning, bool driverInstalled)
+    {
+        if (driverInstalled)
+        {
+            return steamVrRunning ? UiTone.Success : UiTone.Neutral;
+        }
+
+        return steamVrRunning ? UiTone.Warning : UiTone.Danger;
     }
 
     private void OnControllerStylePresetChanged(object sender, SelectionChangedEventArgs e)
@@ -168,13 +199,20 @@ public partial class StatusPage : UserControl
         GetOwnerWindow()?.ClearAllLogs();
     }
 
-    private static void ApplyCard(Border border, TextBlock title, TextBlock detail, StatusBadge badge, string detailText)
+    private static void ApplyCard(
+        Border border,
+        TextBlock title,
+        TextBlock detail,
+        StatusBadge badge,
+        string detailText,
+        UiTone? toneOverride = null)
     {
-        border.Background = UiTonePalette.Card(badge.Tone);
-        border.BorderBrush = UiTonePalette.Edge(badge.Tone);
-        border.BorderThickness = badge.Tone == UiTone.Neutral ? new Thickness(1) : new Thickness(1.25);
+        var tone = toneOverride ?? badge.Tone;
+        border.Background = UiTonePalette.Card(tone);
+        border.BorderBrush = UiTonePalette.Edge(tone);
+        border.BorderThickness = tone == UiTone.Neutral ? new Thickness(1) : new Thickness(1.25);
         title.Text = badge.Text;
-        title.Foreground = UiTonePalette.Text(badge.Tone);
+        title.Foreground = UiTonePalette.Text(tone);
         detail.Text = detailText;
     }
 }

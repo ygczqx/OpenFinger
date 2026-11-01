@@ -88,7 +88,7 @@
                                 Margin="0,14,0,0"
                                 Padding="14,6"
                                 HorizontalAlignment="Left"
-                                Content="重新安装驱动"
+                                Content="安装驱动"
                                 Click="OnUpdateDriverClick" />
                     </StackPanel>
                 </Border>

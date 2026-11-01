@@ -3824,6 +3824,7 @@ public partial class MainWindow
             Driver = driverBadge,
             DriverActionLabel = IsSteamVrDriverReady(_steamVrDriverSnapshot) ? "重新安装驱动" : "安装/更新驱动",
             DriverInstalled = _steamVrDriverSnapshot.Registered,
+            SteamVrRunning = steamVrRunning,
             OpenFingerKitDetail = conflict
                 ? "检测到旧版 service 仍在运行，建议保持由 OpenFinger.Control 接管。"
                 : bridgeRunning

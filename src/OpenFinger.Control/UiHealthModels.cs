@@ -45,6 +45,7 @@ public sealed class DiagnosticsDashboardState
     public StatusBadge Driver { get; init; } = new("等待检测", UiTone.Neutral);
     public string DriverActionLabel { get; init; } = "安装驱动";
     public bool DriverInstalled { get; init; }
+    public bool SteamVrRunning { get; init; }
     public string OpenFingerKitDetail { get; init; } = string.Empty;
     public string SteamVrDetail { get; init; } = string.Empty;
     public string DeviceCommDetail { get; init; } = string.Empty;
