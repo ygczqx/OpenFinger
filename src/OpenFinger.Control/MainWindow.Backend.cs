@@ -3828,8 +3828,8 @@ public partial class MainWindow
             OpenFingerKitDetail = conflict
                 ? "检测到旧版 service 仍在运行，建议保持由 OpenFinger.Control 接管。"
                 : bridgeRunning
-                    ? "OpenFingerKit 关键组件已启动。"
-                    : "关键桥接组件尚未启动，可在此页手动启动。",
+                    ? "OpenFingerKit桥接组件已启动。"
+                    : "启动后可将手柄输入桥接至手套内\n（暂不支持PICO手柄）",
             SteamVrDetail = steamVrRunning
                 ? "SteamVR 已运行，可以直接进入使用流程。"
                 : "SteamVR 当前未运行，只有在需要进入使用环境时再启动即可。",
