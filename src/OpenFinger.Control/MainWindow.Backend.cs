@@ -954,41 +954,7 @@ public partial class MainWindow
         RefreshUiFromState();
     }
 
-    /// <summary>
-    /// 内置 IMU 固件包的 id。IMU 包会随版本改名（…-imu-0.1.1 → …-imu-0.1.2 …），
-    /// 所以这里按 "-imu-" 过滤后取版本号最大的一个，不在页面里写死包 id。
-    /// </summary>
-    public string? ResolveImuPackageId()
-    {
-        var candidates = _vm.FirmwarePackages
-            .Where(p => p.Id.Contains("-imu-", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        if (candidates.Count == 0)
-        {
-            return null;
-        }
-
-        return candidates
-            .OrderByDescending(p => ParsePackageVersion(p.Version))
-            .ThenByDescending(p => p.Id, StringComparer.OrdinalIgnoreCase)
-            .First()
-            .Id;
-    }
-
-    private static Version ParsePackageVersion(string? value)
-    {
-        var text = (value ?? string.Empty).Trim();
-        var dash = text.IndexOf('-');
-        if (dash > 0)
-        {
-            text = text[..dash];
-        }
-
-        return Version.TryParse(text, out var parsed) ? parsed : new Version(0, 0);
-    }
-
-    /// <param name="forcedPackageId">不为空时强制使用该固件包（例如 IMU 刷写按钮）。</param>
+    /// <param name="forcedPackageId">内部使用：不为空时先切到该固件包再走刷写流程。</param>
     public async Task StartFirmwareFlowAsync(string? forcedPackageId = null)
     {
         await RefreshPortsAsync();
@@ -1020,9 +986,9 @@ public partial class MainWindow
             return;
         }
 
-        // IMU 固件用专用对话框（只含 IMU 配置），其它固件仍用原来的准备刷写对话框
-        if (!string.IsNullOrWhiteSpace(forcedPackageId)
-            && forcedPackageId.Contains("-imu-", StringComparison.OrdinalIgnoreCase))
+        // IMU 固件用专用对话框（只含 IMU 配置），POT / 其它固件用原来的准备刷写对话框。
+        // 现在页面只有一个"开始刷写"按钮，所以按当前选中的固件包判断，而不是按强制 id。
+        if (IsImuFirmwarePackage(package))
         {
             // 内置 IMU 包自带推荐接线（manifest 的 default_profile.imu_sda/imu_scl）：
             // 本地还没配过（6 个槽位全是 -1）时按包里的默认值预填 slot0（手背）。
@@ -1101,6 +1067,15 @@ public partial class MainWindow
 
         RefreshUiFromState();
         await FlashSelectedFirmwarePackageAsync(package);
+    }
+
+    /// <summary>
+    /// 目标固件是不是 IMU 包：内置 IMU 包的 id 里带 "-imu-"，显示名里也带 IMU。
+    /// </summary>
+    private static bool IsImuFirmwarePackage(FirmwarePackageVm package)
+    {
+        return package.Id.Contains("-imu-", StringComparison.OrdinalIgnoreCase)
+            || package.DisplayName.Contains("IMU", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task RefreshFirmwareCatalogAsync(bool forceReload = false)

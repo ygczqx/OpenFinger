@@ -22,7 +22,6 @@ public partial class FirmwarePage : UserControl
         FirmwareProgressBar.Value = busy ? 0 : 1;
         FirmwareProgressTextBlock.Text = string.IsNullOrWhiteSpace(text) ? "等待开始" : text;
         StartFlashButton.IsEnabled = !busy;
-        ImuFlashButton.IsEnabled = !busy;
         RefreshCatalogButton.IsEnabled = !busy;
         RefreshPortsButton.IsEnabled = !busy;
         ReverifyButton.IsEnabled = !busy;
@@ -51,26 +50,6 @@ public partial class FirmwarePage : UserControl
         {
             await owner.StartFirmwareFlowAsync();
         }
-    }
-
-    // IMU 刷写：用内置列表里最新的那个 IMU 固件包（不写死版本号，避免换版本后按钮失效），
-    // 其余流程与正常刷写一致。
-    private async void OnImuFlashClick(object sender, RoutedEventArgs e)
-    {
-        var owner = GetOwnerWindow();
-        if (owner is null)
-        {
-            return;
-        }
-
-        var packageId = owner.ResolveImuPackageId();
-        if (string.IsNullOrWhiteSpace(packageId))
-        {
-            owner.SetPinnedStatusLine("没有找到内置 IMU 固件包，请先点「刷新固件包」重试。", 6);
-            return;
-        }
-
-        await owner.StartFirmwareFlowAsync(packageId);
     }
 
     private async void OnRefreshCatalogClick(object sender, RoutedEventArgs e)

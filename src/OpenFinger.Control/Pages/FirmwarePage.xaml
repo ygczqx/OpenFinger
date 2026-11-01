@@ -169,8 +169,7 @@
             </Border>
 
             <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-                <Button x:Name="StartFlashButton" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,12,0" Content="电位器刷写" Click="OnStartFlashClick" />
-                <Button x:Name="ImuFlashButton" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,12,0" Content="IMU刷写" Click="OnImuFlashClick" />
+                <Button x:Name="StartFlashButton" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,12,0" Content="开始刷写" Click="OnStartFlashClick" />
                 <Button x:Name="RefreshCatalogButton" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0" Content="刷新固件包" Click="OnRefreshCatalogClick" />
                 <Button x:Name="RefreshPortsButton" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0" Content="刷新串口" Click="OnRefreshPortsClick" />
                 <Button x:Name="ReverifyButton" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0" Content="重新验证" Click="OnReverifyClick" />
