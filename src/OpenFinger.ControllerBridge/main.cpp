@@ -756,8 +756,11 @@ bool TryReadAnalogAction(
     }
 
     vr::InputAnalogActionData_t data {};
-    if (vr_input->GetAnalogActionData(action_handle, &data, sizeof(data), restrict_to_device) != vr::VRInputError_None)
+    if (vr_input->GetAnalogActionData(action_handle, &data, sizeof(data), restrict_to_device) != vr::VRInputError_None
+        || !data.bActive)
     {
+        // bActive=false 表示这个动作当前没有来源（例如 bridge 在后台、前台是 SteamVR Home）。
+        // 必须当成"没读到"，否则会转发一整帧 0 把真实手柄的输入盖掉。
         return false;
     }
 
@@ -1137,12 +1140,82 @@ openfinger::ForwardedControllerState BuildForwardedState(
     return forwarded;
 }
 
+struct ForwardedActionMask
+{
+    bool trigger_value = false;
+    bool grip_value = false;
+    bool joystick = false;
+    bool trigger_click = false;
+    bool trigger_touch = false;
+    bool grip_click = false;
+    bool grip_touch = false;
+    bool joystick_click = false;
+    bool joystick_touch = false;
+    bool a_click = false;
+    bool a_touch = false;
+    bool b_click = false;
+    bool b_touch = false;
+    bool system_click = false;
+    bool system_touch = false;
+
+    int ProvidedCount() const
+    {
+        return static_cast<int>(trigger_value)
+            + static_cast<int>(grip_value)
+            + static_cast<int>(joystick)
+            + static_cast<int>(trigger_click)
+            + static_cast<int>(trigger_touch)
+            + static_cast<int>(grip_click)
+            + static_cast<int>(grip_touch)
+            + static_cast<int>(joystick_click)
+            + static_cast<int>(joystick_touch)
+            + static_cast<int>(a_click)
+            + static_cast<int>(a_touch)
+            + static_cast<int>(b_click)
+            + static_cast<int>(b_touch)
+            + static_cast<int>(system_click)
+            + static_cast<int>(system_touch);
+    }
+};
+
+void MergeForwardedActions(
+    openfinger::ForwardedControllerState* target,
+    const openfinger::ForwardedControllerState& source,
+    const ForwardedActionMask& mask)
+{
+    if (target == nullptr)
+    {
+        return;
+    }
+
+    if (mask.trigger_value) target->trigger_value = source.trigger_value;
+    if (mask.grip_value) target->grip_value = source.grip_value;
+    if (mask.joystick)
+    {
+        target->joystick_x = source.joystick_x;
+        target->joystick_y = source.joystick_y;
+    }
+    if (mask.trigger_click) target->trigger_click = source.trigger_click;
+    if (mask.trigger_touch) target->trigger_touch = source.trigger_touch;
+    if (mask.grip_click) target->grip_click = source.grip_click;
+    if (mask.grip_touch) target->grip_touch = source.grip_touch;
+    if (mask.joystick_click) target->joystick_click = source.joystick_click;
+    if (mask.joystick_touch) target->joystick_touch = source.joystick_touch;
+    if (mask.a_click) target->a_click = source.a_click;
+    if (mask.a_touch) target->a_touch = source.a_touch;
+    if (mask.b_click) target->b_click = source.b_click;
+    if (mask.b_touch) target->b_touch = source.b_touch;
+    if (mask.system_click) target->system_click = source.system_click;
+    if (mask.system_touch) target->system_touch = source.system_touch;
+}
+
 bool BuildForwardedStateFromActions(
     vr::IVRInput* vr_input,
     ActionContext* action_context,
     vr::TrackedDeviceIndex_t expected_index,
     std::uint64_t sequence,
-    openfinger::ForwardedControllerState* out_forwarded)
+    openfinger::ForwardedControllerState* out_forwarded,
+    ForwardedActionMask* out_mask)
 {
     if (vr_input == nullptr
         || action_context == nullptr
@@ -1172,6 +1245,7 @@ bool BuildForwardedStateFromActions(
     forwarded.side = action_context->side;
     forwarded.seq = sequence;
     forwarded.connected = true;
+    ForwardedActionMask mask;
 
     vr::InputAnalogActionData_t analog {};
     vr::InputAnalogActionData_t trigger_analog {};
@@ -1194,12 +1268,14 @@ bool BuildForwardedStateFromActions(
     {
         trigger_analog = analog;
         forwarded.trigger_value = analog.x;
+        mask.trigger_value = true;
     }
 
     if (TryReadAnalogAction(vr_input, action_context->grip_value, restrict_to_device, &analog))
     {
         grip_analog = analog;
         forwarded.grip_value = analog.x;
+        mask.grip_value = true;
     }
 
     if (TryReadAnalogAction(vr_input, action_context->joystick, restrict_to_device, &analog))
@@ -1207,78 +1283,103 @@ bool BuildForwardedStateFromActions(
         joystick_analog = analog;
         forwarded.joystick_x = analog.x;
         forwarded.joystick_y = analog.y;
+        mask.joystick = true;
     }
 
     if (action_context->trigger_click != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->trigger_click, &trigger_click, sizeof(trigger_click), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->trigger_click, &trigger_click, sizeof(trigger_click), restrict_to_device) == vr::VRInputError_None
+        && trigger_click.bActive)
     {
         forwarded.trigger_click = trigger_click.bState;
+        mask.trigger_click = true;
     }
 
     if (action_context->trigger_touch != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->trigger_touch, &trigger_touch, sizeof(trigger_touch), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->trigger_touch, &trigger_touch, sizeof(trigger_touch), restrict_to_device) == vr::VRInputError_None
+        && trigger_touch.bActive)
     {
         forwarded.trigger_touch = trigger_touch.bState;
+        mask.trigger_touch = true;
     }
 
     if (action_context->grip_click != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->grip_click, &grip_click, sizeof(grip_click), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->grip_click, &grip_click, sizeof(grip_click), restrict_to_device) == vr::VRInputError_None
+        && grip_click.bActive)
     {
         forwarded.grip_click = grip_click.bState;
+        mask.grip_click = true;
     }
 
     if (action_context->grip_touch != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->grip_touch, &grip_touch, sizeof(grip_touch), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->grip_touch, &grip_touch, sizeof(grip_touch), restrict_to_device) == vr::VRInputError_None
+        && grip_touch.bActive)
     {
         forwarded.grip_touch = grip_touch.bState;
+        mask.grip_touch = true;
     }
 
     if (action_context->joystick_click != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->joystick_click, &joystick_click, sizeof(joystick_click), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->joystick_click, &joystick_click, sizeof(joystick_click), restrict_to_device) == vr::VRInputError_None
+        && joystick_click.bActive)
     {
         forwarded.joystick_click = joystick_click.bState;
+        mask.joystick_click = true;
     }
 
     if (action_context->joystick_touch != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->joystick_touch, &joystick_touch, sizeof(joystick_touch), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->joystick_touch, &joystick_touch, sizeof(joystick_touch), restrict_to_device) == vr::VRInputError_None
+        && joystick_touch.bActive)
     {
         forwarded.joystick_touch = joystick_touch.bState;
+        mask.joystick_touch = true;
     }
 
     if (action_context->primary_click != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->primary_click, &primary_click, sizeof(primary_click), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->primary_click, &primary_click, sizeof(primary_click), restrict_to_device) == vr::VRInputError_None
+        && primary_click.bActive)
     {
         forwarded.a_click = primary_click.bState;
+        mask.a_click = true;
     }
 
     if (action_context->primary_touch != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->primary_touch, &primary_touch, sizeof(primary_touch), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->primary_touch, &primary_touch, sizeof(primary_touch), restrict_to_device) == vr::VRInputError_None
+        && primary_touch.bActive)
     {
         forwarded.a_touch = primary_touch.bState;
+        mask.a_touch = true;
     }
 
     if (action_context->secondary_click != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->secondary_click, &secondary_click, sizeof(secondary_click), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->secondary_click, &secondary_click, sizeof(secondary_click), restrict_to_device) == vr::VRInputError_None
+        && secondary_click.bActive)
     {
         forwarded.b_click = secondary_click.bState;
+        mask.b_click = true;
     }
 
     if (action_context->secondary_touch != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->secondary_touch, &secondary_touch, sizeof(secondary_touch), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->secondary_touch, &secondary_touch, sizeof(secondary_touch), restrict_to_device) == vr::VRInputError_None
+        && secondary_touch.bActive)
     {
         forwarded.b_touch = secondary_touch.bState;
+        mask.b_touch = true;
     }
 
     if (action_context->system_click != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->system_click, &system_click, sizeof(system_click), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->system_click, &system_click, sizeof(system_click), restrict_to_device) == vr::VRInputError_None
+        && system_click.bActive)
     {
         forwarded.system_click = system_click.bState;
+        mask.system_click = true;
     }
 
     if (action_context->system_touch != vr::k_ulInvalidActionHandle
-        && vr_input->GetDigitalActionData(action_context->system_touch, &system_touch, sizeof(system_touch), restrict_to_device) == vr::VRInputError_None)
+        && vr_input->GetDigitalActionData(action_context->system_touch, &system_touch, sizeof(system_touch), restrict_to_device) == vr::VRInputError_None
+        && system_touch.bActive)
     {
         forwarded.system_touch = system_touch.bState;
+        mask.system_touch = true;
     }
 
     const bool action_origin_matches = AnyOriginMatchesTrackedIndex(
@@ -1327,6 +1428,17 @@ bool BuildForwardedStateFromActions(
     if (!forwarded.grip_touch && forwarded.grip_value >= 0.05f)
     {
         forwarded.grip_touch = true;
+    }
+
+    if (mask.ProvidedCount() == 0)
+    {
+        // 没有任何动作处于 active 状态：交给调用方回退到 legacy GetControllerState。
+        return false;
+    }
+
+    if (out_mask != nullptr)
+    {
+        *out_mask = mask;
     }
 
     *out_forwarded = forwarded;
@@ -1528,53 +1640,61 @@ int main()
             }
 
             openfinger::ForwardedControllerState forwarded;
-            bool have_forwarded_state = false;
+            std::string read_mode = "legacy";
+
+            vr::VRControllerState_t controller_state {};
+            const bool got_state = vr_system->GetControllerState(
+                source_indices[slot],
+                &controller_state,
+                sizeof(controller_state));
+            const bool is_connected = vr_system->IsTrackedDeviceConnected(source_indices[slot]);
+
+            if (!got_state || !is_connected)
+            {
+                openfinger::ForwardedControllerState disconnected;
+                disconnected.side = side;
+                disconnected.seq = ++sequence;
+                SendPacket(socket_handle, destination, disconnected);
+                source_indices[slot] = vr::k_unTrackedDeviceIndexInvalid;
+                continue;
+            }
+
+            // legacy GetControllerState 在 bridge 处于后台时也能读到数据，先当基线。
+            // action 数据只有在动作真正 active 时才有意义（bActive），所以再把读到的那部分覆盖上去。
+            // 之前只读 action：SteamVR Home 在前台时 bridge 的动作全部 inactive，结果是每帧转发 0，
+            // 表现就是"手套能用、手柄完全没反应"。
+            forwarded = BuildForwardedState(side, controller_state, axis_types[slot], ++sequence);
+
             if (action_input_ready && vr_input != nullptr)
             {
                 auto* action_context = side == openfinger::HandSide::Left ? &left_action_context : &right_action_context;
-                RefreshDeviceSourceHandle(vr_input, vr_system, source_indices[slot], source_serials[slot], action_context);
-                have_forwarded_state = BuildForwardedStateFromActions(vr_input, action_context, source_indices[slot], ++sequence, &forwarded);
-            }
-
-            if (!have_forwarded_state)
-            {
-                vr::VRControllerState_t controller_state {};
-                const bool got_state = vr_system->GetControllerState(
-                    source_indices[slot],
-                    &controller_state,
-                    sizeof(controller_state));
-                const bool is_connected = vr_system->IsTrackedDeviceConnected(source_indices[slot]);
-
-                if (!got_state || !is_connected)
+                if (RefreshDeviceSourceHandle(vr_input, vr_system, source_indices[slot], source_serials[slot], action_context))
                 {
-                    openfinger::ForwardedControllerState disconnected;
-                    disconnected.side = side;
-                    disconnected.seq = ++sequence;
-                    SendPacket(socket_handle, destination, disconnected);
-                    source_indices[slot] = vr::k_unTrackedDeviceIndexInvalid;
-                    continue;
+                    openfinger::ForwardedControllerState action_state;
+                    ForwardedActionMask action_mask;
+                    if (BuildForwardedStateFromActions(
+                            vr_input,
+                            action_context,
+                            source_indices[slot],
+                            sequence,
+                            &action_state,
+                            &action_mask))
+                    {
+                        MergeForwardedActions(&forwarded, action_state, action_mask);
+                        read_mode = "legacy+actions";
+                    }
                 }
+            }
 
-                forwarded = BuildForwardedState(side, controller_state, axis_types[slot], ++sequence);
-                BridgeLog(
-                    std::string("bridge raw side=") + std::string(openfinger::ToString(side))
-                    + " mode=legacy pressed=" + std::to_string(controller_state.ulButtonPressed)
-                    + " touched=" + std::to_string(controller_state.ulButtonTouched)
-                    + " trigger=" + std::to_string(forwarded.trigger_value)
-                    + " grip=" + std::to_string(forwarded.grip_value)
-                    + " joy_x=" + std::to_string(forwarded.joystick_x)
-                    + " joy_y=" + std::to_string(forwarded.joystick_y));
-            }
-            else
-            {
-                BridgeLog(
-                    std::string("bridge raw side=") + std::string(openfinger::ToString(side))
-                    + " mode=actions pressed=0 touched=0"
-                    + " trigger=" + std::to_string(forwarded.trigger_value)
-                    + " grip=" + std::to_string(forwarded.grip_value)
-                    + " joy_x=" + std::to_string(forwarded.joystick_x)
-                    + " joy_y=" + std::to_string(forwarded.joystick_y));
-            }
+            BridgeLog(
+                std::string("bridge raw side=") + std::string(openfinger::ToString(side))
+                + " mode=" + read_mode
+                + " pressed=" + std::to_string(controller_state.ulButtonPressed)
+                + " touched=" + std::to_string(controller_state.ulButtonTouched)
+                + " trigger=" + std::to_string(forwarded.trigger_value)
+                + " grip=" + std::to_string(forwarded.grip_value)
+                + " joy_x=" + std::to_string(forwarded.joystick_x)
+                + " joy_y=" + std::to_string(forwarded.joystick_y));
 
             const bool has_active_input = HasActiveForwardedInput(forwarded);
             if (has_active_input != active_input_logged[slot])
