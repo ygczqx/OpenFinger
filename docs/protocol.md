@@ -52,7 +52,7 @@ OFSTATUS {json}
   "sta_ip": "192.168.1.50",
   "role": "left",
   "board_target": "esp32c3",
-  "firmware_version": "0.1.0",
+  "firmware_version": "0.3.2",
   "protocol_version": "2",
   "report_hz": 30,
   "thumb_pin": 0,

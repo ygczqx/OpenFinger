@@ -66,10 +66,9 @@ public sealed class FirmwareDashboardState
 {
     public string SelectedDeviceTitle { get; init; } = "未选择设备";
     public string SelectedDeviceDetail { get; init; } = "选择串口后即可开始刷写。";
-    public string SourceStatus { get; init; } = "等待检查固件包";
+    public string CatalogStatus { get; init; } = "等待检查固件包";
     public string CurrentFirmwareText { get; init; } = "未识别";
     public string TargetFirmwareText { get; init; } = "未选择";
-    public string RecommendationText { get; init; } = "等待匹配";
     public string BootHint { get; init; } = string.Empty;
     public string ProgressText { get; init; } = "等待开始";
     public bool Busy { get; init; }

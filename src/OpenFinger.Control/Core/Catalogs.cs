@@ -387,13 +387,6 @@ public static class FirmwareTargetCatalog
         .Select(item => new FirmwareModeOption { Value = item.Value, Label = item.Label })
         .ToArray();
 
-    public static IReadOnlyList<FirmwareModeOption> SourceOptions { get; } = new[]
-    {
-        new FirmwareModeOption { Value = "bundled", Label = "内置固件包" },
-        new FirmwareModeOption { Value = "external", Label = "本地固件包" },
-        new FirmwareModeOption { Value = "online", Label = "在线固件目录" }
-    };
-
     public static IReadOnlyList<FirmwareModeOption> ReportRateOptions { get; } = new[] { 30, 60, 90, 120 }
         .Select(rate => new FirmwareModeOption { Value = rate.ToString(), Label = $"{rate} Hz" })
         .ToArray();

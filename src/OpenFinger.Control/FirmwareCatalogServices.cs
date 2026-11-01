@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Security.Cryptography;
-using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -101,9 +99,6 @@ public sealed class FirmwareBundleManifest
     [JsonPropertyName("boot_hint")]
     public string BootHint { get; set; } = string.Empty;
 
-    [JsonPropertyName("download_base_url")]
-    public string DownloadBaseUrl { get; set; } = string.Empty;
-
     [JsonPropertyName("default_profile")]
     public FirmwareBundleProfileManifest DefaultProfile { get; set; } = new();
 
@@ -128,7 +123,6 @@ public sealed class FirmwareBundleManifest
 
 public static class FirmwareCatalogService
 {
-    private static readonly HttpClient HttpClient = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -145,18 +139,16 @@ public static class FirmwareCatalogService
         return candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
     }
 
-    public static async Task<IReadOnlyList<FirmwareBundleManifest>> LoadCatalogAsync(string sourceKind, string externalPath, string onlineCatalogUrl, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// 固件页只使用随程序发布的内置固件包，不再读取外部清单或在线目录。
+    /// </summary>
+    public static Task<IReadOnlyList<FirmwareBundleManifest>> LoadBundledCatalogAsync(CancellationToken cancellationToken = default)
     {
-        var normalized = string.IsNullOrWhiteSpace(sourceKind) ? "bundled" : sourceKind.Trim().ToLowerInvariant();
-        return normalized switch
-        {
-            "external" => LoadFromPath(externalPath),
-            "online" => await LoadOnlineCatalogAsync(onlineCatalogUrl, cancellationToken),
-            _ => LoadFromPath(ResolveBundledDirectory())
-        };
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(LoadFromPath(ResolveBundledDirectory()));
     }
 
-    public static FirmwarePackageVm ToPackageVm(FirmwareBundleManifest manifest, string sourceKind)
+    public static FirmwarePackageVm ToPackageVm(FirmwareBundleManifest manifest)
     {
         return new FirmwarePackageVm
         {
@@ -166,7 +158,6 @@ public static class FirmwareCatalogService
             Version = manifest.Version,
             ReportRateHz = manifest.ReportRateHz,
             ManifestPath = manifest.ManifestPath,
-            SourceKind = sourceKind,
             ProfileName = string.IsNullOrWhiteSpace(manifest.DefaultProfile?.Name) ? "官方推荐预设" : manifest.DefaultProfile.Name,
             Summary = manifest.Summary,
             BootHint = string.IsNullOrWhiteSpace(manifest.BootHint) ? FirmwareTargetCatalog.Get(manifest.Target).BootHint : manifest.BootHint
@@ -192,17 +183,6 @@ public static class FirmwareCatalogService
         }
 
         var manifests = new List<FirmwareBundleManifest>();
-        if (File.Exists(path))
-        {
-            var single = LoadManifestFromFile(path);
-            if (single is not null)
-            {
-                manifests.Add(single);
-            }
-
-            return manifests;
-        }
-
         if (!Directory.Exists(path))
         {
             return manifests;
@@ -245,131 +225,6 @@ public static class FirmwareCatalogService
         manifest.Partitions ??= new FirmwareBundleFileManifest();
         manifest.Firmware ??= new FirmwareBundleFileManifest();
         return manifest;
-    }
-
-    private static async Task<IReadOnlyList<FirmwareBundleManifest>> LoadOnlineCatalogAsync(string url, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return Array.Empty<FirmwareBundleManifest>();
-        }
-
-        var text = await HttpClient.GetStringAsync(url, cancellationToken);
-        var node = JsonNode.Parse(text);
-        if (node is null)
-        {
-            return Array.Empty<FirmwareBundleManifest>();
-        }
-
-        if (node is JsonObject directObject && directObject["id"] is not null)
-        {
-            var single = await CacheRemoteManifestAsync(url, directObject, cancellationToken);
-            return single is null ? Array.Empty<FirmwareBundleManifest>() : [single];
-        }
-
-        var list = new List<FirmwareBundleManifest>();
-        var packagesNode = node is JsonObject catalogObject ? catalogObject["packages"] : node;
-        if (packagesNode is not JsonArray packageArray)
-        {
-            return list;
-        }
-
-        foreach (var item in packageArray)
-        {
-            if (item is JsonValue value && value.TryGetValue<string>(out var manifestUrl))
-            {
-                var manifest = await CacheRemoteManifestAsync(manifestUrl, null, cancellationToken);
-                if (manifest is not null)
-                {
-                    list.Add(manifest);
-                }
-
-                continue;
-            }
-
-            if (item is JsonObject objectNode)
-            {
-                var manifestUrlText = objectNode["manifest_url"]?.GetValue<string>() ?? objectNode["url"]?.GetValue<string>();
-                if (!string.IsNullOrWhiteSpace(manifestUrlText))
-                {
-                    var manifest = await CacheRemoteManifestAsync(manifestUrlText, null, cancellationToken);
-                    if (manifest is not null)
-                    {
-                        list.Add(manifest);
-                    }
-
-                    continue;
-                }
-
-                if (objectNode["id"] is not null)
-                {
-                    var manifest = await CacheRemoteManifestAsync(url, objectNode, cancellationToken);
-                    if (manifest is not null)
-                    {
-                        list.Add(manifest);
-                    }
-                }
-            }
-        }
-
-        return list;
-    }
-
-    private static async Task<FirmwareBundleManifest?> CacheRemoteManifestAsync(string manifestUrl, JsonObject? manifestNode, CancellationToken cancellationToken)
-    {
-        var manifestText = manifestNode?.ToJsonString() ?? await HttpClient.GetStringAsync(manifestUrl, cancellationToken);
-        var manifest = JsonSerializer.Deserialize<FirmwareBundleManifest>(manifestText, JsonOptions);
-        if (manifest is null || string.IsNullOrWhiteSpace(manifest.Id))
-        {
-            return null;
-        }
-
-        manifest.Target = FirmwareTargetCatalog.NormalizeTarget(manifest.Target);
-        manifest.ReportRateHz = Math.Clamp(manifest.ReportRateHz <= 0 ? FirmwareTargetCatalog.Get(manifest.Target).DefaultReportRateHz : manifest.ReportRateHz, 10, 240);
-        manifest.DefaultProfile ??= new FirmwareBundleProfileManifest();
-
-        var cacheRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OpenFinger",
-            "firmware-cache",
-            HashShort(manifest.Id));
-        Directory.CreateDirectory(cacheRoot);
-
-        manifest.BootHint = string.IsNullOrWhiteSpace(manifest.BootHint) ? FirmwareTargetCatalog.Get(manifest.Target).BootHint : manifest.BootHint;
-        manifest.ManifestPath = Path.Combine(cacheRoot, "manifest.json");
-        await File.WriteAllTextAsync(manifest.ManifestPath, manifestText, Encoding.UTF8, cancellationToken);
-
-        var baseUrl = string.IsNullOrWhiteSpace(manifest.DownloadBaseUrl)
-            ? new Uri(new Uri(manifestUrl), ".").ToString()
-            : manifest.DownloadBaseUrl;
-        await DownloadBundleFileAsync(baseUrl, manifest.Bootloader, cacheRoot, cancellationToken);
-        await DownloadBundleFileAsync(baseUrl, manifest.Partitions, cacheRoot, cancellationToken);
-        await DownloadBundleFileAsync(baseUrl, manifest.Firmware, cacheRoot, cancellationToken);
-        return manifest;
-    }
-
-    private static async Task DownloadBundleFileAsync(string baseUrl, FirmwareBundleFileManifest fileManifest, string cacheRoot, CancellationToken cancellationToken)
-    {
-        if (fileManifest is null || string.IsNullOrWhiteSpace(fileManifest.File))
-        {
-            return;
-        }
-
-        var targetPath = Path.Combine(cacheRoot, fileManifest.File);
-        if (File.Exists(targetPath))
-        {
-            return;
-        }
-
-        var fileUrl = new Uri(new Uri(baseUrl), fileManifest.File);
-        var bytes = await HttpClient.GetByteArrayAsync(fileUrl, cancellationToken);
-        await File.WriteAllBytesAsync(targetPath, bytes, cancellationToken);
-    }
-
-    private static string HashShort(string input)
-    {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
-        return Convert.ToHexString(bytes[..8]);
     }
 }
 

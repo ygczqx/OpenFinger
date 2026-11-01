@@ -37,59 +37,6 @@
 
             <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
                 <StackPanel>
-                    <TextBlock Text="固件来源" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,16" />
-
-                    <Grid Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="110" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="来源" Foreground="{DynamicResource BrushSubText}" VerticalAlignment="Center" />
-                        <ComboBox Grid.Column="1"
-                                  x:Name="FirmwareSourceComboBox"
-                                  Style="{StaticResource SelectInputStyle}"
-                                  ItemsSource="{Binding FirmwareSourceOptions}"
-                                  DisplayMemberPath="Label"
-                                  SelectedValuePath="Value"
-                                  SelectedValue="{Binding FirmwareSource, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                  SelectionChanged="OnFirmwareSourceChanged" />
-                    </Grid>
-
-                    <StackPanel x:Name="ExternalSourcePanel" Visibility="Collapsed" Margin="0,0,0,12">
-                        <TextBlock Text="外部固件包清单" Style="{StaticResource InputLabelStyle}" />
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="120" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox Grid.Column="0"
-                                     Style="{StaticResource TextInputStyle}"
-                                     Text="{Binding FirmwareExternalPackagePath, UpdateSourceTrigger=PropertyChanged}" />
-                            <Button Grid.Column="2"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    Content="选择固件"
-                                    Click="OnBrowsePackageClick" />
-                        </Grid>
-                    </StackPanel>
-
-                    <StackPanel x:Name="OnlineSourcePanel" Visibility="Collapsed" Margin="0,0,0,12">
-                        <TextBlock Text="在线目录地址" Style="{StaticResource InputLabelStyle}" />
-                        <TextBox Style="{StaticResource TextInputStyle}"
-                                 Text="{Binding FirmwareOnlineCatalogUrl, UpdateSourceTrigger=PropertyChanged}" />
-                    </StackPanel>
-
-                    <Border Background="{DynamicResource BrushInputReadonly}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10">
-                        <TextBlock x:Name="FirmwareSourceStatusText"
-                                   Text="等待检查固件包"
-                                   Foreground="{DynamicResource BrushSubText}"
-                                   TextWrapping="Wrap" />
-                    </Border>
-                </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
-                <StackPanel>
                     <TextBlock Text="刷写内容" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,16" />
 
                     <Grid Margin="0,0,0,12">
@@ -137,7 +84,13 @@
 
                     <controls:LabeledReadonlyField x:Name="CurrentFirmwareField" Label="当前固件" Value="未识别" />
                     <controls:LabeledReadonlyField x:Name="TargetFirmwareField" Label="待刷写内容" Value="未选择" />
-                    <controls:LabeledReadonlyField x:Name="RecommendationField" Label="匹配建议" Value="等待匹配" />
+
+                    <Border Background="{DynamicResource BrushInputReadonly}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,4,0,0">
+                        <TextBlock x:Name="FirmwareCatalogStatusText"
+                                   Text="等待检查固件包"
+                                   Foreground="{DynamicResource BrushSubText}"
+                                   TextWrapping="Wrap" />
+                    </Border>
 
                 </StackPanel>
             </Border>

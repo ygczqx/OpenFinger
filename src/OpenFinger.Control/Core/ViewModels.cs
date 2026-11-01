@@ -30,7 +30,6 @@ public sealed class FirmwarePackageVm
     public int ReportRateHz { get; init; }
     public string BootHint { get; init; } = string.Empty;
     public string ManifestPath { get; init; } = string.Empty;
-    public string SourceKind { get; init; } = string.Empty;
     public string ProfileName { get; init; } = string.Empty;
 }
 
@@ -52,13 +51,10 @@ public sealed class MainVm : ObservableObject
     private string _rawPacketLog = string.Empty;
     private string _serviceLog = string.Empty;
     private string _firmwareTarget = FirmwareTargetCatalog.Esp32C3;
-    private string _firmwareSource = "bundled";
     private string _firmwarePort = string.Empty;
     private string _firmwareCatalogStatus = "等待检查固件包";
     private string _firmwareOutput = string.Empty;
     private string _firmwareFriendlyOutput = string.Empty;
-    private string _firmwareOnlineCatalogUrl = string.Empty;
-    private string _firmwareExternalPackagePath = string.Empty;
     private string _firmwareVersionTag = OpenFingerVersion.Version;
     private string _firmwareDetectedTarget = "未识别";
     private string _firmwareDetectedVersion = "未识别";
@@ -84,7 +80,6 @@ public sealed class MainVm : ObservableObject
     public JoystickRuntimeVm LeftJoystick { get; } = new();
     public JoystickRuntimeVm RightJoystick { get; } = new();
     public ObservableCollection<FirmwareModeOption> FirmwareTargetOptions { get; } = new();
-    public ObservableCollection<FirmwareModeOption> FirmwareSourceOptions { get; } = new();
     public ObservableCollection<FirmwareModeOption> FirmwareReportRateOptions { get; } = new();
     public ObservableCollection<FirmwarePinOption> FirmwareAdcPinOptions { get; } = new();
     public ObservableCollection<FirmwarePinOption> FirmwareSwitchPinOptions { get; } = new();
@@ -117,13 +112,10 @@ public sealed class MainVm : ObservableObject
     public string RawPacketLog { get => _rawPacketLog; set => SetProperty(ref _rawPacketLog, value); }
     public string ServiceLog { get => _serviceLog; set => SetProperty(ref _serviceLog, value); }
     public string FirmwareTarget { get => _firmwareTarget; set => SetProperty(ref _firmwareTarget, FirmwareTargetCatalog.NormalizeTarget(value)); }
-    public string FirmwareSource { get => _firmwareSource; set => SetProperty(ref _firmwareSource, value); }
     public string FirmwarePort { get => _firmwarePort; set => SetProperty(ref _firmwarePort, value); }
     public string FirmwareCatalogStatus { get => _firmwareCatalogStatus; set => SetProperty(ref _firmwareCatalogStatus, value); }
     public string FirmwareOutput { get => _firmwareOutput; set => SetProperty(ref _firmwareOutput, value); }
     public string FirmwareFriendlyOutput { get => _firmwareFriendlyOutput; set => SetProperty(ref _firmwareFriendlyOutput, value); }
-    public string FirmwareOnlineCatalogUrl { get => _firmwareOnlineCatalogUrl; set => SetProperty(ref _firmwareOnlineCatalogUrl, value); }
-    public string FirmwareExternalPackagePath { get => _firmwareExternalPackagePath; set => SetProperty(ref _firmwareExternalPackagePath, value); }
     public string FirmwareVersionTag { get => _firmwareVersionTag; set => SetProperty(ref _firmwareVersionTag, value); }
     public string FirmwareDetectedTarget { get => _firmwareDetectedTarget; set => SetProperty(ref _firmwareDetectedTarget, value); }
     public string FirmwareDetectedVersion { get => _firmwareDetectedVersion; set => SetProperty(ref _firmwareDetectedVersion, value); }

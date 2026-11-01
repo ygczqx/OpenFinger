@@ -159,9 +159,6 @@ public sealed class ControllerPoseOffsetConfig
 public class FirmwareConfigState
 {
     public string Target { get; set; } = FirmwareTargetCatalog.Esp32C3;
-    public string PreferredSource { get; set; } = "bundled";
-    public string OnlineCatalogUrl { get; set; } = string.Empty;
-    public string ExternalPackagePath { get; set; } = string.Empty;
     public string LastPackageId { get; set; } = string.Empty;
     public string VersionTag { get; set; } = OpenFingerVersion.Version;
     public int ReportRateHz { get; set; } = 30;

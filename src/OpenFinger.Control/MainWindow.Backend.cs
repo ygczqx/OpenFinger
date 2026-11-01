@@ -255,11 +255,6 @@ public partial class MainWindow
             _vm.FirmwareTargetOptions.Add(option);
         }
 
-        foreach (var option in FirmwareTargetCatalog.SourceOptions)
-        {
-            _vm.FirmwareSourceOptions.Add(option);
-        }
-
         foreach (var option in FirmwareTargetCatalog.ReportRateOptions)
         {
             _vm.FirmwareReportRateOptions.Add(option);
@@ -339,13 +334,6 @@ public partial class MainWindow
             RefreshFirmwareTargetOptions(normalizeSelection: true);
             ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
             RefreshUiFromState();
-            return;
-        }
-
-        if (e.PropertyName == nameof(MainVm.FirmwareSource))
-        {
-            _config.Firmware.PreferredSource = _vm.FirmwareSource;
-            _configStore.Save(_config);
             return;
         }
 
@@ -967,7 +955,7 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// 内置 IMU 固件包的 id。IMU 包会随版本改名（ofc-esp32s3-imu-0.1.0 → 0.1.1 …），
+    /// 内置 IMU 固件包的 id。IMU 包会随版本改名（…-imu-0.1.1 → …-imu-0.1.2 …），
     /// 所以这里按 "-imu-" 过滤后取版本号最大的一个，不在页面里写死包 id。
     /// </summary>
     public string? ResolveImuPackageId()
@@ -1125,25 +1113,17 @@ public partial class MainWindow
                 RefreshUiFromState();
             }
 
-            _config.Firmware.PreferredSource = _vm.FirmwareSource;
-            _config.Firmware.ExternalPackagePath = _vm.FirmwareExternalPackagePath;
-            _config.Firmware.OnlineCatalogUrl = _vm.FirmwareOnlineCatalogUrl;
-            _configStore.Save(_config);
-
-            var manifests = await FirmwareCatalogService.LoadCatalogAsync(
-                _vm.FirmwareSource,
-                _vm.FirmwareExternalPackagePath,
-                _vm.FirmwareOnlineCatalogUrl);
+            var manifests = await FirmwareCatalogService.LoadBundledCatalogAsync();
 
             _vm.FirmwarePackages.Clear();
             foreach (var manifest in manifests)
             {
-                _vm.FirmwarePackages.Add(FirmwareCatalogService.ToPackageVm(manifest, _vm.FirmwareSource));
+                _vm.FirmwarePackages.Add(FirmwareCatalogService.ToPackageVm(manifest));
             }
 
             _vm.FirmwareCatalogStatus = _vm.FirmwarePackages.Count > 0
-                ? $"已找到 {_vm.FirmwarePackages.Count} 个固件包。"
-                : "当前来源没有可用固件包。";
+                ? $"已找到 {_vm.FirmwarePackages.Count} 个内置固件包。"
+                : "没有找到内置固件包，请检查 FirmwarePackages 目录。";
 
             SelectRecommendedFirmwarePackage();
             ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
@@ -1156,26 +1136,6 @@ public partial class MainWindow
         {
             RefreshUiFromState();
         }
-    }
-
-    public void BrowseFirmwarePackageManifest()
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "选择固件包 manifest.json",
-            Filter = "manifest.json|manifest.json|JSON 文件|*.json",
-            CheckFileExists = true,
-            Multiselect = false
-        };
-
-        if (dialog.ShowDialog(this) != true)
-        {
-            return;
-        }
-
-        _vm.FirmwareExternalPackagePath = dialog.FileName;
-        _vm.FirmwareSource = "external";
-        _ = RefreshFirmwareCatalogAsync(forceReload: true);
     }
 
     public void NotifyFirmwarePackageSelectionChanged()
@@ -2319,11 +2279,8 @@ public partial class MainWindow
     private void LoadFirmwareSettingsIntoVm()
     {
         _vm.FirmwareTarget = FirmwareTargetCatalog.NormalizeTarget(_config.Firmware.Target);
-        _vm.FirmwareSource = string.IsNullOrWhiteSpace(_config.Firmware.PreferredSource) ? "bundled" : _config.Firmware.PreferredSource;
         SetFirmwareReportRateSilently(_config.Firmware.ReportRateHz, markUserOverride: _config.Firmware.ReportRateHz > 0);
         _vm.FirmwareVersionTag = _config.Firmware.VersionTag;
-        _vm.FirmwareExternalPackagePath = _config.Firmware.ExternalPackagePath ?? string.Empty;
-        _vm.FirmwareOnlineCatalogUrl = _config.Firmware.OnlineCatalogUrl ?? string.Empty;
         _vm.FirmwareThumbPin = _config.Firmware.ThumbPin;
         _vm.FirmwareIndexPin = _config.Firmware.IndexPin;
         _vm.FirmwareMiddlePin = _config.Firmware.MiddlePin;
@@ -2727,9 +2684,6 @@ public partial class MainWindow
         }
 
         _config.Firmware = firmwareConfig;
-        _config.Firmware.PreferredSource = _vm.FirmwareSource;
-        _config.Firmware.ExternalPackagePath = _vm.FirmwareExternalPackagePath;
-        _config.Firmware.OnlineCatalogUrl = _vm.FirmwareOnlineCatalogUrl;
         _config.Firmware.LastPackageId = _vm.SelectedFirmwarePackage?.Id ?? _config.Firmware.LastPackageId;
         _configStore.Save(_config);
         _vm.FirmwareVersionTag = firmwareConfig.VersionTag;
@@ -3908,31 +3862,14 @@ public partial class MainWindow
         {
             SelectedDeviceTitle = currentDeviceTitle,
             SelectedDeviceDetail = currentDeviceDetail,
-            SourceStatus = _vm.FirmwareCatalogStatus,
+            CatalogStatus = _vm.FirmwareCatalogStatus,
             CurrentFirmwareText = BuildDetectedFirmwareSummary(),
             TargetFirmwareText = BuildPendingFirmwareSummary(),
-            RecommendationText = BuildFirmwareRecommendationText(package),
             BootHint = package?.BootHint ?? FirmwareTargetCatalog.Get(_vm.FirmwareTarget).BootHint,
             ProgressText = _vm.StatusLine,
             Busy = _firmwareBusy,
             ShowAdvanced = _vm.ShowAdvanced
         };
-    }
-
-    private string BuildFirmwareRecommendationText(FirmwarePackageVm? package)
-    {
-        if (package is null)
-        {
-            return "没有匹配到可用固件包";
-        }
-
-        var deviceTarget = ResolveFirmwareTargetForDevice(_vm.SelectedDevice);
-        if (_vm.SelectedDevice is not null && string.Equals(deviceTarget, package.Target, StringComparison.OrdinalIgnoreCase))
-        {
-            return $"已为当前设备匹配：{package.DisplayName}";
-        }
-
-        return $"当前选择：{package.DisplayName}";
     }
 
     private string ResolveFirmwareTargetForDevice(DeviceVm? device)
