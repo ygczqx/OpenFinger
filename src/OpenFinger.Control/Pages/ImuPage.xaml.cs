@@ -203,6 +203,27 @@ public partial class ImuPage : UserControl
         QuatStatusText.Text = "没有收到任何 IMU 数据（检查固件是否为 IMU 版本、Wi-Fi 是否连上）";
     }
 
+    /// <summary>显示后端实际算出的 curl / splay（驱动收到的那份），以及手指是否静止。</summary>
+    public void UpdateImuOutputs(double[] curl, double[] splay, double[] stillSeconds)
+    {
+        if (OutputSummaryText is null)
+        {
+            return;
+        }
+
+        var names = new[] { "拇", "食", "中", "无名", "小" };
+        var parts = new List<string>();
+        for (var f = 0; f < Math.Min(FingerCount, Math.Min(curl.Length, splay.Length)); f++)
+        {
+            var still = stillSeconds is not null && f < stillSeconds.Length && stillSeconds[f] >= 1.0;
+            parts.Add($"{names[f]} {curl[f]:0.00}/{splay[f]:+0.00;-0.00;0.00}{(still ? "静" : "")}");
+        }
+
+        OutputSummaryText.Text = parts.Count == 0
+            ? "输出：等待 IMU 数据"
+            : "输出 curl/splay：" + string.Join("  ", parts);
+    }
+
     private void UpdateCurlSummary()
     {
         if (CurlSummaryText is null)

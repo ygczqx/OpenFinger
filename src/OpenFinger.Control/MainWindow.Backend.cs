@@ -2998,10 +2998,32 @@ public partial class MainWindow
             }
         }
 
+        ApplyImuDeadzone();
         SmoothImuOutputs();
+        ImuPageView?.UpdateImuOutputs(_imuCurl, _imuSplay, _imuStillSeconds);
     }
 
-    /// <summary>对 curl / splay 做与帧率无关的一阶平滑（时间常数 40 ms）。</summary>
+    /// <summary>接近伸直/并拢时数值会抖，加一个小死区。</summary>
+    private void ApplyImuDeadzone()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            if (Math.Abs(_imuCurl[i]) < 0.03)
+            {
+                _imuCurl[i] = 0.0;
+            }
+
+            if (Math.Abs(_imuSplay[i]) < 0.05)
+            {
+                _imuSplay[i] = 0.0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 对 curl / splay 做与帧率无关的一阶平滑。
+    /// 变化大时用快时间常数（12 ms）保证低延迟，静止微抖时用慢时间常数（60 ms）去抖。
+    /// </summary>
     private void SmoothImuOutputs()
     {
         var now = DateTime.UtcNow;
@@ -3020,12 +3042,19 @@ public partial class MainWindow
 
         var dt = Math.Clamp((now - _imuSmoothUtc).TotalSeconds, 0.001, 0.25);
         _imuSmoothUtc = now;
-        var alpha = 1.0 - Math.Exp(-dt / 0.040);
+        var slowAlpha = 1.0 - Math.Exp(-dt / 0.060);
+        var fastAlpha = 1.0 - Math.Exp(-dt / 0.012);
 
         for (var i = 0; i < _imuCurlSmoothed.Length; i++)
         {
-            _imuCurlSmoothed[i] += (_imuCurl[i] - _imuCurlSmoothed[i]) * alpha;
-            _imuSplaySmoothed[i] += (_imuSplay[i] - _imuSplaySmoothed[i]) * alpha;
+            var curlDelta = Math.Abs(_imuCurl[i] - _imuCurlSmoothed[i]);
+            var splayDelta = Math.Abs(_imuSplay[i] - _imuSplaySmoothed[i]);
+
+            var curlAlpha = curlDelta > 0.15 ? fastAlpha : slowAlpha;
+            var splayAlpha = splayDelta > 0.15 ? fastAlpha : slowAlpha;
+
+            _imuCurlSmoothed[i] += (_imuCurl[i] - _imuCurlSmoothed[i]) * curlAlpha;
+            _imuSplaySmoothed[i] += (_imuSplay[i] - _imuSplaySmoothed[i]) * splayAlpha;
             _imuCurl[i] = _imuCurlSmoothed[i];
             _imuSplay[i] = _imuSplaySmoothed[i];
         }

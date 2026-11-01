@@ -82,6 +82,25 @@ public partial class MainWindow
             message += " 当前是旧版校准，重新校准一次才能用上弯曲轴。";
         }
 
+        // 每根手指的具体角度，方便判断哪根装反了/幅度太小
+        var perFinger = new List<string>();
+        for (var finger = 0; finger < _imuCalibration.Fingers.Count && finger < ImuFingerNames.Length; finger++)
+        {
+            var item = _imuCalibration.Fingers[finger];
+            if (!item.Valid)
+            {
+                continue;
+            }
+
+            perFinger.Add($"{ImuFingerNames[finger]} {item.OpenDeg:F0}°→{item.FistDeg:F0}°"
+                          + (item.HasSplayAxis ? $"/{item.SplayDeg:F0}°" : "/-"));
+        }
+
+        if (perFinger.Count > 0)
+        {
+            message += Environment.NewLine + string.Join("   ", perFinger);
+        }
+
         ImuPageView.SetCalibrationState(false, message, null);
     }
 

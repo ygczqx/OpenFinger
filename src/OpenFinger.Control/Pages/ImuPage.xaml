@@ -47,6 +47,14 @@
                                        TextWrapping="Wrap"
                                        Width="320"
                                        Margin="0,6,0,0" />
+                            <TextBlock x:Name="OutputSummaryText"
+                                       Text="输出：等待 IMU 数据"
+                                       Foreground="{DynamicResource BrushSubText}"
+                                       FontSize="11.5"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Width="320"
+                                       Margin="0,2,0,0" />
                         </StackPanel>
 
                         <!-- 数值 -->
@@ -136,7 +144,7 @@
                                 Content="开始校准"
                                 MinWidth="120"
                                 Click="OnCalibrateClick" />
-                        <TextBlock Text="两次采样：手指向前伸直 → 握拳（只校准有 IMU 数据的手指）"
+                        <TextBlock Text="三次采样：手指伸直 → 握拳 → 五指张开（只校准有 IMU 数据的手指）"
                                    Foreground="{DynamicResource BrushSubText}"
                                    FontSize="12"
                                    VerticalAlignment="Center"
