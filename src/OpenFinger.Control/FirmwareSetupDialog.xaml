@@ -292,6 +292,7 @@
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
             <Button Style="{StaticResource SecondaryButtonStyle}" Width="96" Margin="0,0,10,0" Content="取消" Click="OnCancelClick" />
+            <Button Style="{StaticResource SecondaryButtonStyle}" Width="110" Margin="0,0,10,0" Content="配置修改" Click="OnConfigOnlyClick" />
             <Button x:Name="ConfirmButton" Style="{StaticResource PrimaryButtonStyle}" Width="140" Content="继续刷写" Click="OnConfirmClick" />
         </StackPanel>
     </Grid>

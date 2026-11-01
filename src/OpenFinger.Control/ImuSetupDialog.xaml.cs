@@ -98,7 +98,18 @@ public partial class ImuSetupDialog : Window
         return result;
     }
 
+    public bool ConfigOnlyRequested { get; private set; }
+
     private void OnConfirmClick(object sender, RoutedEventArgs e) => DialogResult = true;
+
+    /// <summary>
+    /// 只把 IMU 引脚/频率/轴向写进设备，不写固件；调用方据此跳过刷写流程。
+    /// </summary>
+    private void OnConfigOnlyClick(object sender, RoutedEventArgs e)
+    {
+        ConfigOnlyRequested = true;
+        DialogResult = true;
+    }
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => DialogResult = false;
 

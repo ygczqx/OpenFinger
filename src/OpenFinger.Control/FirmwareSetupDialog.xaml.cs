@@ -611,6 +611,8 @@ public partial class FirmwareSetupDialog : Window
     }
 
 
+    public bool ConfigOnlyRequested { get; private set; }
+
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
         DialogResult = false;
@@ -624,6 +626,21 @@ public partial class FirmwareSetupDialog : Window
             return;
         }
 
+        DialogResult = true;
+    }
+
+    /// <summary>
+    /// 只把当前引脚定义写进设备，不写固件；调用方据此跳过刷写流程。
+    /// </summary>
+    private void OnConfigOnlyClick(object sender, RoutedEventArgs e)
+    {
+        RefreshValidationState();
+        if (!ConfirmButton.IsEnabled)
+        {
+            return;
+        }
+
+        ConfigOnlyRequested = true;
         DialogResult = true;
     }
 }

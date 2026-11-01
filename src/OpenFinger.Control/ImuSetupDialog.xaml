@@ -114,7 +114,8 @@
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
                 <Button Style="{StaticResource SecondaryButtonStyle}" Content="取消" MinWidth="96" Height="36" Margin="0,0,10,0" IsCancel="True" Click="OnCancelClick" />
-                <Button Style="{StaticResource PrimaryButtonStyle}" Content="开始刷写" MinWidth="112" Height="36" IsDefault="True" Click="OnConfirmClick" />
+                <Button Style="{StaticResource SecondaryButtonStyle}" Content="配置修改" MinWidth="110" Height="36" Margin="0,0,10,0" Click="OnConfigOnlyClick" />
+                <Button Style="{StaticResource PrimaryButtonStyle}" Content="继续刷写" MinWidth="112" Height="36" IsDefault="True" Click="OnConfirmClick" />
             </StackPanel>
         </StackPanel>
     </Grid>

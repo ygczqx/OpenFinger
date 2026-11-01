@@ -1014,6 +1014,12 @@ public partial class MainWindow
             _configStore.Save(_config);
 
             RefreshUiFromState();
+            if (imuDialog.ConfigOnlyRequested)
+            {
+                await ApplyImuConfigOnlyAsync();
+                return;
+            }
+
             await FlashSelectedFirmwarePackageAsync(package);
             await ApplyImuConfigAfterFlashAsync();
             return;
@@ -1022,6 +1028,7 @@ public partial class MainWindow
         var selectedTarget = _vm.FirmwareTarget;
         var selectedPackage = _vm.SelectedFirmwarePackage;
         bool? result;
+        FirmwareSetupDialog? setupDialog = null;
         _suspendFirmwareSelectionSync = true;
         try
         {
@@ -1029,6 +1036,7 @@ public partial class MainWindow
             {
                 Owner = this
             };
+            setupDialog = dialog;
 
             result = dialog.ShowDialog();
 
@@ -1066,7 +1074,64 @@ public partial class MainWindow
         }
 
         RefreshUiFromState();
+        if (setupDialog?.ConfigOnlyRequested == true)
+        {
+            await ApplyRuntimeConfigOnlyAsync();
+            return;
+        }
+
         await FlashSelectedFirmwarePackageAsync(package);
+    }
+
+    /// <summary>
+    /// 只写入电位器固件的引脚/回报率/摇杆配置，不刷固件。
+    /// </summary>
+    private async Task ApplyRuntimeConfigOnlyAsync()
+    {
+        if (!TryPrepareFirmwareConfig(out var firmwareConfig, out var error))
+        {
+            SetPinnedStatusLine(error, 4);
+            return;
+        }
+
+        ResetFirmwareLogs();
+        AppendFriendlyFirmwareLine("仅修改配置：不写入固件，只下发引脚定义。");
+        SetFirmwareBusy(true, "正在写入设备运行配置...");
+        try
+        {
+            await ApplyRuntimeFirmwareConfigAsync(firmwareConfig);
+            AppendFriendlyFirmwareLine("引脚配置已写入设备。");
+            SetPinnedStatusLine("引脚配置已写入（未刷写固件）。", 6);
+            MaybeShowTrayNotification(
+                "配置已写入",
+                "仅修改引脚定义，未刷写固件。",
+                ClientNotificationKind.Flash,
+                Forms.ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            var message = FormatFirmwareFailure("写入配置", ex);
+            SetPinnedStatusLine(message, 8);
+            AppendFriendlyFirmwareLine(message);
+            MaybeShowTrayNotification("写入配置失败", message, ClientNotificationKind.Flash, Forms.ToolTipIcon.Error);
+        }
+        finally
+        {
+            SetFirmwareBusy(false);
+            RefreshUiFromState();
+        }
+    }
+
+    /// <summary>
+    /// 只写入 IMU 固件的 SDA/SCL/频率/轴向映射，不刷固件。
+    /// </summary>
+    private async Task ApplyImuConfigOnlyAsync()
+    {
+        ResetFirmwareLogs();
+        AppendFriendlyFirmwareLine("仅修改配置：不写入固件，只下发 IMU 引脚定义。");
+        await ApplyImuConfigAfterFlashAsync();
+        SetPinnedStatusLine("IMU 配置已写入（未刷写固件）。", 6);
+        RefreshUiFromState();
     }
 
     /// <summary>
