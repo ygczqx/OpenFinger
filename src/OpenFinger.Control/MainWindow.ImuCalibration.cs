@@ -158,8 +158,13 @@ public partial class MainWindow
                 // 伸直姿态就是 0 点，握拳姿态是 1 点
                 var fist = MultiplyQuat(ConjugateQuat(reference), captured[1][finger]!.Value);
 
+                // 参考 SlimeVR：把「张开→握拳」这次旋转的轴当作该手指的弯曲轴，
+                // 以后运行时只取绕这个轴的分量，安装角度怎么歪都不影响。
+                var bendAxis = QuaternionAxis(fist);
                 var openDeg = 0.0;
-                var fistDeg = CurlDegreesFromRelative(fist);
+                var fistDeg = bendAxis.Length > 1e-6
+                    ? SignedAngleDegrees(fist, bendAxis)
+                    : CurlDegreesFromRelative(fist);
 
                 // 伸直→握拳至少要拉开 20°（方向不限），否则说明这一步没采到有效动作
                 if (Math.Abs(fistDeg - openDeg) < 20.0)
@@ -175,6 +180,9 @@ public partial class MainWindow
                     RefX = reference.X,
                     RefY = reference.Y,
                     RefZ = reference.Z,
+                    AxisX = bendAxis.X,
+                    AxisY = bendAxis.Y,
+                    AxisZ = bendAxis.Z,
                     OpenDeg = openDeg,
                     FistDeg = fistDeg,
                 });
@@ -318,6 +326,32 @@ public partial class MainWindow
     /// </summary>
     private static double CurlDegreesFromRelative(Quaternion relative) => PitchDegrees(relative);
 
+    /// <summary>取四元数旋转轴（单位向量）；接近单位四元数时返回零向量。</summary>
+    private static System.Windows.Media.Media3D.Vector3D QuaternionAxis(Quaternion q)
+    {
+        var vector = new System.Windows.Media.Media3D.Vector3D(q.X, q.Y, q.Z);
+        var length = vector.Length;
+        return length > 1e-6 ? vector / length : new System.Windows.Media.Media3D.Vector3D(0, 0, 0);
+    }
+
+    /// <summary>
+    /// 相对旋转绕指定轴的有符号角度（度）。等价于 swing-twist 分解里的 twist 分量：
+    /// q 的矢量部分在轴上的投影是 sin(θ/2)，所以 θ = 2·atan2(proj, w)。
+    /// </summary>
+    private static double SignedAngleDegrees(Quaternion q, System.Windows.Media.Media3D.Vector3D axis)
+    {
+        var length = axis.Length;
+        if (length < 1e-6)
+        {
+            return 0.0;
+        }
+
+        var normalized = axis / length;
+        var vector = new System.Windows.Media.Media3D.Vector3D(q.X, q.Y, q.Z);
+        var projection = System.Windows.Media.Media3D.Vector3D.DotProduct(vector, normalized);
+        return 2.0 * Math.Atan2(projection, q.W) * 180.0 / Math.PI;
+    }
+
     /// <summary>有校准数据时，把实测相对姿态换算成 0..1 的弯曲量。</summary>
     private bool TryGetCalibratedCurl(int finger, Quaternion relative, out double curl)
     {
@@ -339,7 +373,12 @@ public partial class MainWindow
         reference.Normalize();
 
         var relativeToReference = MultiplyQuat(ConjugateQuat(reference), relative);
-        var degrees = CurlDegreesFromRelative(relativeToReference);
+        // 有校准轴就用「绕该轴的有符号分量」，否则退回旧的欧拉 pitch
+        var degrees = entry.HasBendAxis
+            ? SignedAngleDegrees(
+                relativeToReference,
+                new System.Windows.Media.Media3D.Vector3D(entry.AxisX, entry.AxisY, entry.AxisZ))
+            : CurlDegreesFromRelative(relativeToReference);
 
         // 张开、握拳两点的符号可能是反的（取决于 IMU 安装方向），
         // 所以直接用两点连线做映射，不假设谁大谁小：

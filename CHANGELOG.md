@@ -22,6 +22,13 @@
 - 新增 `tools/check_firmware_packages.py`：校验固件包的镜像结构、XOR 校验和、追加 SHA-256、
   分区表、manifest 偏移、版本字符串以及 POT/IMU 变体指纹。
 
+IMU：
+
+- IMU 手套的手指弯曲改为「标定轴投影」：校准时记录张开→握拳的旋转轴，运行时取相对
+  四元数绕该轴的有符号分量（twist），不再直接取欧拉 pitch。参考 SlimeVR 的 tracker
+  安装标定思路，安装角偏差不再计入弯曲。旧校准存档自动回退旧算法。
+- 校准保存新增 `AxisX/Y/Z` 字段；`docs/calibration.md` 补充说明。
+
 ControllerBridge：
 
 - 新增 `bindings_pico_controller.json` 并注册进 `actions.json`；`PrepareDeviceSpecificBindings()`

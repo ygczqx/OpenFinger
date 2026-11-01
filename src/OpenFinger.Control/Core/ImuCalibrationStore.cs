@@ -15,6 +15,18 @@ public sealed class ImuFingerCalibration
     public double RefY { get; set; }
     public double RefZ { get; set; }
 
+    /// <summary>
+    /// 张开→握拳的旋转轴（在参考坐标系里），运行时把相对旋转投影到该轴取弯曲角。
+    /// 借鉴 SlimeVR 的安装标定思路：不假设弯曲一定绕某个固定轴（X/Y/Z），
+    /// 而是从校准时实际发生的旋转里学出来。全 0 表示旧版校准，退回欧拉 pitch。
+    /// </summary>
+    public double AxisX { get; set; }
+    public double AxisY { get; set; }
+    public double AxisZ { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasBendAxis => (AxisX * AxisX) + (AxisY * AxisY) + (AxisZ * AxisZ) > 1e-6;
+
     /// <summary>张开时相对参考姿态的 curl（度）。</summary>
     public double OpenDeg { get; set; }
 
@@ -44,6 +56,9 @@ public sealed class ImuHandCalibration
             RefX = f.RefX,
             RefY = f.RefY,
             RefZ = f.RefZ,
+            AxisX = f.AxisX,
+            AxisY = f.AxisY,
+            AxisZ = f.AxisZ,
             OpenDeg = f.OpenDeg,
             FistDeg = f.FistDeg,
         }).ToList(),
