@@ -107,18 +107,33 @@ public sealed class GestureBindingConfig
 {
     public bool Enabled { get; set; }
     public string MappedButton { get; set; } = GestureButtonCatalog.Disabled;
+
+    // 组合里的两根手指（0=拇指 1=食指 2=中指 3=无名指 4=小指）。
+    // -1 表示沿用该组合槽位的默认手指，旧配置不需要迁移。
+    public int FingerA { get; set; } = -1;
+    public int FingerB { get; set; } = -1;
+
     public GestureCalibrationConfig Calibration { get; set; } = new();
 }
 
 public sealed class GestureCalibrationConfig
 {
     public bool Calibrated { get; set; }
+
+    // 校准时使用的两根手指。与当前组合配置不一致时，这份校准不再生效（需要重新校准）。
+    // -1 表示校准来自旧版本，按槽位默认手指对待。
+    public int FingerA { get; set; } = -1;
+    public int FingerB { get; set; } = -1;
+
     public double OpenScore { get; set; }
     public double PinchScore { get; set; } = 0.75;
     public double TriggerThreshold { get; set; } = 0.62;
     public double ReleaseThreshold { get; set; } = 0.42;
     public double ConfidenceThreshold { get; set; } = 0.54;
     public int CalibrationRepeats { get; set; } = 5;
+
+    // Thumb* 指组合里的第一根手指（FingerA），Target* 指第二根手指（FingerB）。
+    // 字段名沿用旧版本以兼容已有配置，语义不再固定为拇指。
     public double ThumbOpenMean { get; set; }
     public double ThumbPinchMean { get; set; } = 0.75;
     public double TargetOpenMean { get; set; }

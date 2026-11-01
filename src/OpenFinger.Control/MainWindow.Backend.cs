@@ -133,7 +133,9 @@ public partial class MainWindow
     private readonly FirmwareTools _firmwareTools = new(FirmwareTools.ResolveRepositoryRoot());
     private readonly DispatcherTimer _refreshTimer = new(DispatcherPriority.Background) { Interval = DeviceRefreshInterval };
     private readonly DispatcherTimer _portAgeTimer = new(DispatcherPriority.Background) { Interval = PortAgeRefreshInterval };
-    private readonly DispatcherTimer _runtimeUiTimer = new(DispatcherPriority.Background) { Interval = RuntimeUiRefreshInterval };
+    // 运行时帧必须按固定节奏发出去：Background 优先级在界面忙时会被推迟，
+    // 导致手势按键和骨架更新一起变慢，所以用 Normal。
+    private readonly DispatcherTimer _runtimeUiTimer = new(DispatcherPriority.Normal) { Interval = RuntimeUiRefreshInterval };
     private readonly ConcurrentQueue<string> _runtimeLines = new();
     private readonly Dictionary<string, DateTime> _udpSeenByIp = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _runtimeSeenBySide = new(StringComparer.OrdinalIgnoreCase);

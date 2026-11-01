@@ -22,6 +22,9 @@ public sealed class GestureRowState : ObservableObject
     private string _side = "left";
     private string _comboKey = string.Empty;
     private string _comboLabel = string.Empty;
+    private IReadOnlyList<GestureFingerOption> _fingerOptions = GestureComboCatalog.FingerOptions;
+    private int _fingerA;
+    private int _fingerB;
     private bool _enabled;
     private string _buttonValue = GestureButtonCatalog.Disabled;
     private string _buttonLabel = "不映射";
@@ -41,6 +44,9 @@ public sealed class GestureRowState : ObservableObject
     public string Side { get => _side; set => SetProperty(ref _side, value); }
     public string ComboKey { get => _comboKey; set => SetProperty(ref _comboKey, value); }
     public string ComboLabel { get => _comboLabel; set => SetProperty(ref _comboLabel, value); }
+    public IReadOnlyList<GestureFingerOption> FingerOptions { get => _fingerOptions; set => SetProperty(ref _fingerOptions, value); }
+    public int FingerA { get => _fingerA; set => SetProperty(ref _fingerA, value); }
+    public int FingerB { get => _fingerB; set => SetProperty(ref _fingerB, value); }
     public bool Enabled { get => _enabled; set => SetProperty(ref _enabled, value); }
     public string ButtonValue { get => _buttonValue; set => SetProperty(ref _buttonValue, value); }
     public string ButtonLabel { get => _buttonLabel; set => SetProperty(ref _buttonLabel, value); }

@@ -10,7 +10,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="40,36,40,36" MaxWidth="1080">
             <controls:PageHeader Title="手势"
-                                 Description="为每只手设置拇指捏合动作。先选按键，再校准整只手。"
+                                 Description="每只手四个组合：自选两根手指、映射按键，再逐个组合校准。"
                                  Margin="0,0,0,24" />
 
             <StackPanel>
@@ -45,10 +45,6 @@
                                           Margin="0,0,12,0"
                                           Checked="OnHandEnabledChanged"
                                           Unchecked="OnHandEnabledChanged" />
-                                <Button Style="{StaticResource SecondaryButtonStyle}"
-                                        Content="校准整只手"
-                                        Tag="left"
-                                        Click="OnCalibrateHandClick" />
                             </StackPanel>
                         </Grid>
 
@@ -59,8 +55,8 @@
                             <StackPanel>
                                 <Grid Margin="16,14,16,12">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="170" />
-                                        <ColumnDefinition Width="236" />
+                                        <ColumnDefinition Width="290" />
+                                        <ColumnDefinition Width="190" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="捏合组合" Foreground="{DynamicResource BrushSubText}" FontSize="12.5" />
@@ -78,16 +74,33 @@
                                             <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,1,0,0" Padding="16,12">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="170" />
-                                                        <ColumnDefinition Width="236" />
+                                                        <ColumnDefinition Width="290" />
+                                                        <ColumnDefinition Width="190" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
 
-                                                    <TextBlock VerticalAlignment="Center"
-                                                               Text="{Binding ComboLabel}"
-                                                               FontSize="14"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource BrushText}" />
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <ComboBox Width="120"
+                                                                  Style="{StaticResource SelectInputStyle}"
+                                                                  ItemsSource="{Binding FingerOptions}"
+                                                                  DisplayMemberPath="Label"
+                                                                  SelectedValuePath="Value"
+                                                                  SelectedValue="{Binding FingerA, Mode=TwoWay}"
+                                                                  Tag="a"
+                                                                  SelectionChanged="OnFingerPairChanged" />
+                                                        <TextBlock Text="+"
+                                                                   Margin="6,0"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource BrushSubText}" />
+                                                        <ComboBox Width="120"
+                                                                  Style="{StaticResource SelectInputStyle}"
+                                                                  ItemsSource="{Binding FingerOptions}"
+                                                                  DisplayMemberPath="Label"
+                                                                  SelectedValuePath="Value"
+                                                                  SelectedValue="{Binding FingerB, Mode=TwoWay}"
+                                                                  Tag="b"
+                                                                  SelectionChanged="OnFingerPairChanged" />
+                                                    </StackPanel>
 
                                                     <ComboBox Grid.Column="1"
                                                               Style="{StaticResource SelectInputStyle}"
@@ -97,69 +110,83 @@
                                                               SelectedValue="{Binding ButtonValue}"
                                                               SelectionChanged="OnMappedButtonChanged" />
 
-                                                    <StackPanel Grid.Column="2" Margin="24,0,0,0" VerticalAlignment="Center">
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Ellipse Width="8"
-                                                                     Height="8"
-                                                                     Margin="0,0,8,0"
-                                                                     VerticalAlignment="Center">
-                                                                <Ellipse.Style>
-                                                                    <Style TargetType="Ellipse">
-                                                                        <Setter Property="Fill" Value="{DynamicResource BrushSubText}" />
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="active">
-                                                                                <Setter Property="Fill" Value="{DynamicResource BrushSuccessText}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="ready">
-                                                                                <Setter Property="Fill" Value="{DynamicResource BrushInfoText}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="needs_calibration">
-                                                                                <Setter Property="Fill" Value="{DynamicResource BrushWarningText}" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Ellipse.Style>
-                                                            </Ellipse>
-                                                            <TextBlock Text="{Binding StateLabel}"
-                                                                       FontSize="13"
-                                                                       FontWeight="SemiBold"
-                                                                       TextWrapping="Wrap"
-                                                                       VerticalAlignment="Center">
+                                                    <Grid Grid.Column="2" Margin="24,0,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Ellipse Width="8"
+                                                                         Height="8"
+                                                                         Margin="0,0,8,0"
+                                                                         VerticalAlignment="Center">
+                                                                    <Ellipse.Style>
+                                                                        <Style TargetType="Ellipse">
+                                                                            <Setter Property="Fill" Value="{DynamicResource BrushSubText}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="active">
+                                                                                    <Setter Property="Fill" Value="{DynamicResource BrushSuccessText}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="ready">
+                                                                                    <Setter Property="Fill" Value="{DynamicResource BrushInfoText}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="needs_calibration">
+                                                                                    <Setter Property="Fill" Value="{DynamicResource BrushWarningText}" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Ellipse.Style>
+                                                                </Ellipse>
+                                                                <TextBlock Text="{Binding StateLabel}"
+                                                                           FontSize="13"
+                                                                           FontWeight="SemiBold"
+                                                                           TextWrapping="Wrap"
+                                                                           VerticalAlignment="Center">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource BrushSubText}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="active">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource BrushSuccessText}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="ready">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource BrushInfoText}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="needs_calibration">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource BrushWarningText}" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding AdvancedText}"
+                                                                       Margin="0,4,0,0"
+                                                                       Foreground="{DynamicResource BrushSubText}"
+                                                                       FontSize="12.5"
+                                                                       TextWrapping="Wrap">
                                                                 <TextBlock.Style>
                                                                     <Style TargetType="TextBlock">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource BrushSubText}" />
+                                                                        <Setter Property="Visibility" Value="Visible" />
                                                                         <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="active">
-                                                                                <Setter Property="Foreground" Value="{DynamicResource BrushSuccessText}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="ready">
-                                                                                <Setter Property="Foreground" Value="{DynamicResource BrushInfoText}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="needs_calibration">
-                                                                                <Setter Property="Foreground" Value="{DynamicResource BrushWarningText}" />
-                                                                            </DataTrigger>
+                                                                            <Trigger Property="Text" Value="">
+                                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                            </Trigger>
                                                                         </Style.Triggers>
                                                                     </Style>
                                                                 </TextBlock.Style>
                                                             </TextBlock>
                                                         </StackPanel>
-                                                        <TextBlock Text="{Binding AdvancedText}"
-                                                                   Margin="0,4,0,0"
-                                                                   Foreground="{DynamicResource BrushSubText}"
-                                                                   FontSize="12.5"
-                                                                   TextWrapping="Wrap">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="Visibility" Value="Visible" />
-                                                                    <Style.Triggers>
-                                                                        <Trigger Property="Text" Value="">
-                                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                                        </Trigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </StackPanel>
+
+                                                        <Button Grid.Column="1"
+                                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                                Content="{Binding CalibrationActionLabel}"
+                                                                Margin="16,0,0,0"
+                                                                VerticalAlignment="Center"
+                                                                Click="OnCalibrateClick" />
+                                                    </Grid>
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>
@@ -201,10 +228,6 @@
                                           Margin="0,0,12,0"
                                           Checked="OnHandEnabledChanged"
                                           Unchecked="OnHandEnabledChanged" />
-                                <Button Style="{StaticResource SecondaryButtonStyle}"
-                                        Content="校准整只手"
-                                        Tag="right"
-                                        Click="OnCalibrateHandClick" />
                             </StackPanel>
                         </Grid>
 
@@ -215,8 +238,8 @@
                             <StackPanel>
                                 <Grid Margin="16,14,16,12">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="170" />
-                                        <ColumnDefinition Width="236" />
+                                        <ColumnDefinition Width="290" />
+                                        <ColumnDefinition Width="190" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="捏合组合" Foreground="{DynamicResource BrushSubText}" FontSize="12.5" />
@@ -234,16 +257,33 @@
                                             <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,1,0,0" Padding="16,12">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="170" />
-                                                        <ColumnDefinition Width="236" />
+                                                        <ColumnDefinition Width="290" />
+                                                        <ColumnDefinition Width="190" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
 
-                                                    <TextBlock VerticalAlignment="Center"
-                                                               Text="{Binding ComboLabel}"
-                                                               FontSize="14"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource BrushText}" />
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <ComboBox Width="120"
+                                                                  Style="{StaticResource SelectInputStyle}"
+                                                                  ItemsSource="{Binding FingerOptions}"
+                                                                  DisplayMemberPath="Label"
+                                                                  SelectedValuePath="Value"
+                                                                  SelectedValue="{Binding FingerA, Mode=TwoWay}"
+                                                                  Tag="a"
+                                                                  SelectionChanged="OnFingerPairChanged" />
+                                                        <TextBlock Text="+"
+                                                                   Margin="6,0"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource BrushSubText}" />
+                                                        <ComboBox Width="120"
+                                                                  Style="{StaticResource SelectInputStyle}"
+                                                                  ItemsSource="{Binding FingerOptions}"
+                                                                  DisplayMemberPath="Label"
+                                                                  SelectedValuePath="Value"
+                                                                  SelectedValue="{Binding FingerB, Mode=TwoWay}"
+                                                                  Tag="b"
+                                                                  SelectionChanged="OnFingerPairChanged" />
+                                                    </StackPanel>
 
                                                     <ComboBox Grid.Column="1"
                                                               Style="{StaticResource SelectInputStyle}"
@@ -253,69 +293,83 @@
                                                               SelectedValue="{Binding ButtonValue}"
                                                               SelectionChanged="OnMappedButtonChanged" />
 
-                                                    <StackPanel Grid.Column="2" Margin="24,0,0,0" VerticalAlignment="Center">
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Ellipse Width="8"
-                                                                     Height="8"
-                                                                     Margin="0,0,8,0"
-                                                                     VerticalAlignment="Center">
-                                                                <Ellipse.Style>
-                                                                    <Style TargetType="Ellipse">
-                                                                        <Setter Property="Fill" Value="{DynamicResource BrushSubText}" />
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="active">
-                                                                                <Setter Property="Fill" Value="{DynamicResource BrushSuccessText}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="ready">
-                                                                                <Setter Property="Fill" Value="{DynamicResource BrushInfoText}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="needs_calibration">
-                                                                                <Setter Property="Fill" Value="{DynamicResource BrushWarningText}" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Ellipse.Style>
-                                                            </Ellipse>
-                                                            <TextBlock Text="{Binding StateLabel}"
-                                                                       FontSize="13"
-                                                                       FontWeight="SemiBold"
-                                                                       TextWrapping="Wrap"
-                                                                       VerticalAlignment="Center">
+                                                    <Grid Grid.Column="2" Margin="24,0,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Ellipse Width="8"
+                                                                         Height="8"
+                                                                         Margin="0,0,8,0"
+                                                                         VerticalAlignment="Center">
+                                                                    <Ellipse.Style>
+                                                                        <Style TargetType="Ellipse">
+                                                                            <Setter Property="Fill" Value="{DynamicResource BrushSubText}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="active">
+                                                                                    <Setter Property="Fill" Value="{DynamicResource BrushSuccessText}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="ready">
+                                                                                    <Setter Property="Fill" Value="{DynamicResource BrushInfoText}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="needs_calibration">
+                                                                                    <Setter Property="Fill" Value="{DynamicResource BrushWarningText}" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Ellipse.Style>
+                                                                </Ellipse>
+                                                                <TextBlock Text="{Binding StateLabel}"
+                                                                           FontSize="13"
+                                                                           FontWeight="SemiBold"
+                                                                           TextWrapping="Wrap"
+                                                                           VerticalAlignment="Center">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource BrushSubText}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="active">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource BrushSuccessText}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="ready">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource BrushInfoText}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding StateKind}" Value="needs_calibration">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource BrushWarningText}" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding AdvancedText}"
+                                                                       Margin="0,4,0,0"
+                                                                       Foreground="{DynamicResource BrushSubText}"
+                                                                       FontSize="12.5"
+                                                                       TextWrapping="Wrap">
                                                                 <TextBlock.Style>
                                                                     <Style TargetType="TextBlock">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource BrushSubText}" />
+                                                                        <Setter Property="Visibility" Value="Visible" />
                                                                         <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="active">
-                                                                                <Setter Property="Foreground" Value="{DynamicResource BrushSuccessText}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="ready">
-                                                                                <Setter Property="Foreground" Value="{DynamicResource BrushInfoText}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StateKind}" Value="needs_calibration">
-                                                                                <Setter Property="Foreground" Value="{DynamicResource BrushWarningText}" />
-                                                                            </DataTrigger>
+                                                                            <Trigger Property="Text" Value="">
+                                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                            </Trigger>
                                                                         </Style.Triggers>
                                                                     </Style>
                                                                 </TextBlock.Style>
                                                             </TextBlock>
                                                         </StackPanel>
-                                                        <TextBlock Text="{Binding AdvancedText}"
-                                                                   Margin="0,4,0,0"
-                                                                   Foreground="{DynamicResource BrushSubText}"
-                                                                   FontSize="12.5"
-                                                                   TextWrapping="Wrap">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="Visibility" Value="Visible" />
-                                                                    <Style.Triggers>
-                                                                        <Trigger Property="Text" Value="">
-                                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                                        </Trigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </StackPanel>
+
+                                                        <Button Grid.Column="1"
+                                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                                Content="{Binding CalibrationActionLabel}"
+                                                                Margin="16,0,0,0"
+                                                                VerticalAlignment="Center"
+                                                                Click="OnCalibrateClick" />
+                                                    </Grid>
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>

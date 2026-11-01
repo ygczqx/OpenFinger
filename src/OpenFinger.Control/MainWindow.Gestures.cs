@@ -11,9 +11,12 @@ public partial class MainWindow
     private const double GestureCompetitionMargin = 0.035;
     private const double GestureRiseAlpha = 0.42;
     private const double GestureFallAlpha = 0.24;
-    private static readonly TimeSpan GestureDebounceWindow = TimeSpan.FromMilliseconds(70);
-    private static readonly TimeSpan GestureMinHoldWindow = TimeSpan.FromMilliseconds(90);
-    private static readonly TimeSpan GestureCooldownWindow = TimeSpan.FromMilliseconds(120);
+
+    // 触发判定一律使用未平滑的原始分数，平滑只用于界面显示。
+    // 之前用平滑值过阈值，从捏合到按键会多出 2~4 帧（约 70~130 ms）的爬坡延迟。
+    private static readonly TimeSpan GestureDebounceWindow = TimeSpan.FromMilliseconds(35);
+    private static readonly TimeSpan GestureMinHoldWindow = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan GestureCooldownWindow = TimeSpan.FromMilliseconds(70);
 
     private sealed class GestureRuntimeLatchState
     {
@@ -35,12 +38,6 @@ public partial class MainWindow
         public bool PrimaryClick { get; set; }
         public bool SecondaryClick { get; set; }
         public bool SystemClick { get; set; }
-    }
-
-    private sealed class GestureCalibrationProbe
-    {
-        public bool Available { get; init; }
-        public double Score { get; init; }
     }
 
     private sealed class GestureBendObservation
@@ -100,7 +97,7 @@ public partial class MainWindow
         _configStore.Save(_config);
         PublishRuntimeFrame();
         RefreshUiFromState();
-        SetPinnedStatusLine($"{(IsLeftSide(side) ? "左手" : "右手")}{GestureComboCatalog.Get(comboKey).Label}已{(enabled ? "启用" : "关闭")}。", 4);
+        SetPinnedStatusLine($"{(IsLeftSide(side) ? "左手" : "右手")}{GetGestureComboLabel(comboKey, binding)}已{(enabled ? "启用" : "关闭")}。", 4);
     }
 
     public void SetGestureMappedButton(string side, string comboKey, string mappedButton)
@@ -112,98 +109,53 @@ public partial class MainWindow
         PublishRuntimeFrame();
         RefreshUiFromState();
         SetPinnedStatusLine(
-            $"{(IsLeftSide(side) ? "左手" : "右手")}{GestureComboCatalog.Get(comboKey).Label}已映射到 {GestureButtonCatalog.GetLabel(side, binding.MappedButton)}。",
+            $"{(IsLeftSide(side) ? "左手" : "右手")}{GetGestureComboLabel(comboKey, binding)}已映射到 {GestureButtonCatalog.GetLabel(side, binding.MappedButton)}。",
             4);
     }
 
-    public async Task CalibrateGestureHandAsync(string side)
+    /// <summary>
+    /// 设置某个组合的两根手指。组合槽位固定，但手指可以由用户自选（例如"小指 + 无名指"）。
+    /// 改过手指后，旧校准不再适用，需要重新校准该组合。
+    /// </summary>
+    public void SetGestureFingerPair(string side, string comboKey, int fingerA, int fingerB)
     {
-        var handLabel = IsLeftSide(side) ? "左手" : "右手";
-        var dialog = new GestureCalibrationDialog(handLabel, "整手手势")
+        if (fingerA == fingerB
+            || !GestureComboCatalog.FingerOptions.Any(item => item.Value == fingerA)
+            || !GestureComboCatalog.FingerOptions.Any(item => item.Value == fingerB))
         {
-            Owner = this
-        };
-        dialog.Show();
-        Activate();
-        if (!await dialog.WaitForStartAsync())
-        {
-            SetPinnedStatusLine("已取消手势校准。", 3);
+            SetPinnedStatusLine("捏合组合需要两根不同的手指。", 4);
+            RefreshUiFromState();
             return;
         }
 
-        var openSamples = await CollectGestureBendSamplesAsync(
-            dialog,
-            side,
-            null,
-            "请自然张开整只手，保持稳定。接下来每个组合都会连续记录 5 次明显捏合。",
-            GestureCalibrationOpenDurationMs);
-        if (dialog.IsCancellationRequested)
+        var binding = GetGestureBinding(side, comboKey);
+        if (binding.FingerA == fingerA && binding.FingerB == fingerB)
         {
-            SetPinnedStatusLine("已取消手势校准。", 3);
             return;
         }
 
-        if (openSamples.Count < 8)
-        {
-            dialog.ShowFailure("没有收集到足够的张开数据。先确认设备在线，再重试一次。");
-            SetPinnedStatusLine("手势校准失败：张开阶段没有拿到稳定数据。", 5);
-            return;
-        }
-
-        var calibrated = new List<string>();
-        var failed = new List<string>();
-        foreach (var combo in GestureComboCatalog.Definitions)
-        {
-            if (dialog.IsCancellationRequested)
-            {
-                SetPinnedStatusLine("已取消手势校准。", 3);
-                return;
-            }
-
-            var pinchRepeats = await CollectGestureRepeatAggregatesAsync(dialog, side, combo);
-            if (dialog.IsCancellationRequested)
-            {
-                SetPinnedStatusLine("已取消手势校准。", 3);
-                return;
-            }
-
-            if (!TryCreateGestureCalibration(combo, openSamples, pinchRepeats, out var calibration, out _))
-            {
-                failed.Add(combo.Label);
-                continue;
-            }
-
-            var binding = GetGestureBinding(side, combo.Key);
-            binding.Calibration = calibration;
-            calibrated.Add(combo.Label);
-        }
-
+        binding.FingerA = fingerA;
+        binding.FingerB = fingerB;
         _configStore.Save(_config);
+        var needsCalibration = !IsGestureCalibrationValid(comboKey, binding, out _, out _);
         PublishRuntimeFrame();
         RefreshUiFromState();
-
-        if (calibrated.Count == GestureComboCatalog.Definitions.Count)
-        {
-            dialog.ShowSuccess("整只手的捏合手势已经全部校准完成。");
-            SetPinnedStatusLine($"{handLabel}手势已完成整手校准。", 5);
-            return;
-        }
-
-        if (calibrated.Count > 0)
-        {
-            dialog.ShowFailure($"已完成 {calibrated.Count} 个组合，未完成：{string.Join("、", failed)}。可以直接重试整手校准。");
-            SetPinnedStatusLine($"{handLabel}手势已部分校准，未完成：{string.Join("、", failed)}。", 6);
-            return;
-        }
-
-        dialog.ShowFailure("这次没有得到足够稳定的捏合差异，请把目标两指捏得更明显一些再重试。");
-        SetPinnedStatusLine($"{handLabel}手势校准失败：没有得到稳定结果。", 6);
+        var handLabel = IsLeftSide(side) ? "左手" : "右手";
+        var label = GestureComboCatalog.BuildPairLabel(fingerA, fingerB);
+        SetPinnedStatusLine(
+            needsCalibration
+                ? $"{handLabel}{label}已更新，需要重新校准。"
+                : $"{handLabel}{label}已更新。",
+            4);
     }
 
     public async Task CalibrateGestureAsync(string side, string comboKey)
     {
-        var combo = GestureComboCatalog.Get(comboKey);
-        var dialog = new GestureCalibrationDialog(IsLeftSide(side) ? "左手" : "右手", combo.Label)
+        var currentBinding = GetGestureBinding(side, comboKey);
+        var (fingerA, fingerB) = ResolveGestureFingers(comboKey, currentBinding);
+        var pairLabel = GestureComboCatalog.BuildPairLabel(fingerA, fingerB);
+        var handLabel = IsLeftSide(side) ? "左手" : "右手";
+        var dialog = new GestureCalibrationDialog(handLabel, pairLabel)
         {
             Owner = this
         };
@@ -219,7 +171,7 @@ public partial class MainWindow
             dialog,
             side,
             null,
-            "请自然张开整只手，保持稳定。接下来会连续记录 5 次明显捏合。",
+            "请自然张开整只手，保持稳定。接下来会针对这一组合连续记录 5 次明显捏合。",
             GestureCalibrationOpenDurationMs);
         if (dialog.IsCancellationRequested)
         {
@@ -234,14 +186,14 @@ public partial class MainWindow
             return;
         }
 
-        var pinchRepeats = await CollectGestureRepeatAggregatesAsync(dialog, side, combo);
+        var pinchRepeats = await CollectGestureRepeatAggregatesAsync(dialog, side, fingerA, fingerB, pairLabel);
         if (dialog.IsCancellationRequested)
         {
             SetPinnedStatusLine("已取消手势校准。", 3);
             return;
         }
 
-        if (!TryCreateGestureCalibration(combo, openSamples, pinchRepeats, out var calibration, out var failureReason))
+        if (!TryCreateGestureCalibration(fingerA, fingerB, openSamples, pinchRepeats, out var calibration, out var failureReason))
         {
             dialog.ShowFailure(failureReason);
             SetPinnedStatusLine($"手势校准失败：{failureReason}", 5);
@@ -254,13 +206,13 @@ public partial class MainWindow
         PublishRuntimeFrame();
         RefreshUiFromState();
         dialog.ShowSuccess($"已完成 5 次校准：主触发 {binding.Calibration.TriggerThreshold:0.00} / 释放 {binding.Calibration.ReleaseThreshold:0.00}");
-        SetPinnedStatusLine($"{(IsLeftSide(side) ? "左手" : "右手")}{combo.Label}手势已校准。", 5);
+        SetPinnedStatusLine($"{handLabel}{pairLabel}手势已校准。", 5);
     }
 
     private async Task<List<GestureBendObservation>> CollectGestureBendSamplesAsync(
         GestureCalibrationDialog dialog,
         string side,
-        string? comboKey,
+        (int A, int B)? pair,
         string message,
         int durationMs)
     {
@@ -275,7 +227,9 @@ public partial class MainWindow
             }
 
             var bends = TryBuildGestureCalibrationBends(side);
-            var previewScore = comboKey is null || bends is null ? 0.0 : ComputeGesturePreviewScore(comboKey, bends);
+            var previewScore = pair is { } requested && bends is not null
+                ? ComputePrimaryPreviewScore(Clamp01(GetBend(bends, requested.A)), Clamp01(GetBend(bends, requested.B)))
+                : 0.0;
             dialog.UpdateSamplingProgress((int)Math.Clamp(durationMs - deadline.ElapsedMilliseconds, 0, durationMs), previewScore, bends is not null);
             if (bends is not null)
             {
@@ -291,7 +245,9 @@ public partial class MainWindow
     private async Task<List<GestureRepeatAggregate>> CollectGestureRepeatAggregatesAsync(
         GestureCalibrationDialog dialog,
         string side,
-        GestureComboDefinition combo)
+        int fingerA,
+        int fingerB,
+        string pairLabel)
     {
         var repeats = new List<GestureRepeatAggregate>();
         for (var repeatIndex = 0; repeatIndex < GestureCalibrationRepeatCount; repeatIndex++)
@@ -299,8 +255,8 @@ public partial class MainWindow
             var repeatSamples = await CollectGestureBendSamplesAsync(
                 dialog,
                 side,
-                combo.Key,
-                $"第 {repeatIndex + 1} / {GestureCalibrationRepeatCount} 次：请保持 {combo.Label} 明显捏合。",
+                (fingerA, fingerB),
+                $"第 {repeatIndex + 1} / {GestureCalibrationRepeatCount} 次：请保持 {pairLabel} 明显捏合。",
                 GestureCalibrationSampleDurationMs);
             if (dialog.IsCancellationRequested)
             {
@@ -312,7 +268,7 @@ public partial class MainWindow
                 continue;
             }
 
-            repeats.Add(BuildGestureRepeatAggregate(combo, repeatSamples));
+            repeats.Add(BuildGestureRepeatAggregate(fingerA, fingerB, repeatSamples));
             await Task.Delay(120);
         }
 
@@ -320,27 +276,29 @@ public partial class MainWindow
     }
 
     private static GestureRepeatAggregate BuildGestureRepeatAggregate(
-        GestureComboDefinition combo,
+        int fingerA,
+        int fingerB,
         IReadOnlyList<GestureBendObservation> samples)
     {
-        var supportIndices = GetSupportFingerIndices(combo.TargetFingerIndex);
-        var thumbMedian = Median(samples.Select(item => GetBend(item.Bends, 0)).ToArray());
-        var targetMedian = Median(samples.Select(item => GetBend(item.Bends, combo.TargetFingerIndex)).ToArray());
+        var supportIndices = GetSupportFingerIndices(fingerA, fingerB);
+        var fingerAMedian = Median(samples.Select(item => GetBend(item.Bends, fingerA)).ToArray());
+        var fingerBMedian = Median(samples.Select(item => GetBend(item.Bends, fingerB)).ToArray());
         var supportMedians = supportIndices
             .Select(index => Median(samples.Select(item => GetBend(item.Bends, index)).ToArray()))
             .ToArray();
 
         return new GestureRepeatAggregate
         {
-            ThumbMedian = thumbMedian,
-            TargetMedian = targetMedian,
+            ThumbMedian = fingerAMedian,
+            TargetMedian = fingerBMedian,
             SupportMedians = supportMedians,
-            PrimaryScore = ComputePrimaryPreviewScore(thumbMedian, targetMedian)
+            PrimaryScore = ComputePrimaryPreviewScore(fingerAMedian, fingerBMedian)
         };
     }
 
     private static bool TryCreateGestureCalibration(
-        GestureComboDefinition combo,
+        int fingerA,
+        int fingerB,
         IReadOnlyList<GestureBendObservation> openSamples,
         IReadOnlyList<GestureRepeatAggregate> pinchRepeats,
         out GestureCalibrationConfig calibration,
@@ -362,15 +320,15 @@ public partial class MainWindow
             return false;
         }
 
-        var supportIndices = GetSupportFingerIndices(combo.TargetFingerIndex);
-        var openThumb = Median(openSamples.Select(item => GetBend(item.Bends, 0)).ToArray());
-        var openTarget = Median(openSamples.Select(item => GetBend(item.Bends, combo.TargetFingerIndex)).ToArray());
+        var supportIndices = GetSupportFingerIndices(fingerA, fingerB);
+        var openFingerA = Median(openSamples.Select(item => GetBend(item.Bends, fingerA)).ToArray());
+        var openFingerB = Median(openSamples.Select(item => GetBend(item.Bends, fingerB)).ToArray());
         var openSupports = supportIndices
             .Select(index => Median(openSamples.Select(item => GetBend(item.Bends, index)).ToArray()))
             .ToArray();
 
-        var pinchThumb = Median(filteredRepeats.Select(item => item.ThumbMedian).ToArray());
-        var pinchTarget = Median(filteredRepeats.Select(item => item.TargetMedian).ToArray());
+        var pinchFingerA = Median(filteredRepeats.Select(item => item.ThumbMedian).ToArray());
+        var pinchFingerB = Median(filteredRepeats.Select(item => item.TargetMedian).ToArray());
         var pinchSupports = Enumerable.Range(0, supportIndices.Length)
             .Select(index => Median(filteredRepeats.Select(item => item.SupportMedians[index]).ToArray()))
             .ToArray();
@@ -378,15 +336,15 @@ public partial class MainWindow
             .Select(index => StandardDeviation(filteredRepeats.Select(item => item.SupportMedians[index]).ToArray()))
             .ToArray();
 
-        var openPrimary = ComputePrimaryComponent(openThumb, openTarget, openThumb, pinchThumb, openTarget, pinchTarget);
+        var openPrimary = ComputePrimaryComponent(openFingerA, openFingerB, openFingerA, pinchFingerA, openFingerB, pinchFingerB);
         var pinchPrimarySamples = filteredRepeats
-            .Select(item => ComputePrimaryComponent(item.ThumbMedian, item.TargetMedian, openThumb, pinchThumb, openTarget, pinchTarget))
+            .Select(item => ComputePrimaryComponent(item.ThumbMedian, item.TargetMedian, openFingerA, pinchFingerA, openFingerB, pinchFingerB))
             .ToArray();
         var pinchPrimary = Median(pinchPrimarySamples);
         var primaryDelta = pinchPrimary - openPrimary;
         if (primaryDelta < 0.10)
         {
-            failureReason = "张开和捏合的主动作差异太小，请把目标两指捏得更明显一些。";
+            failureReason = "张开和捏合的主动作差异太小，请把这两根手指捏得更明显一些。";
             return false;
         }
 
@@ -402,16 +360,18 @@ public partial class MainWindow
         calibration = new GestureCalibrationConfig
         {
             Calibrated = true,
+            FingerA = fingerA,
+            FingerB = fingerB,
             CalibrationRepeats = GestureCalibrationRepeatCount,
             OpenScore = Clamp01(openPrimary),
             PinchScore = Clamp01(pinchPrimary),
             TriggerThreshold = Clamp01(openPrimary + (primaryDelta * 0.64)),
             ReleaseThreshold = Clamp01(openPrimary + (primaryDelta * 0.40)),
             ConfidenceThreshold = Clamp01(openPrimary + (primaryDelta * 0.54)),
-            ThumbOpenMean = Clamp01(openThumb),
-            ThumbPinchMean = Clamp01(pinchThumb),
-            TargetOpenMean = Clamp01(openTarget),
-            TargetPinchMean = Clamp01(pinchTarget),
+            ThumbOpenMean = Clamp01(openFingerA),
+            ThumbPinchMean = Clamp01(pinchFingerA),
+            TargetOpenMean = Clamp01(openFingerB),
+            TargetPinchMean = Clamp01(pinchFingerB),
             PrimaryOpenScore = Clamp01(openPrimary),
             PrimaryPinchScore = Clamp01(pinchPrimary),
             SupportOpenMeans = openSupports.Select(Clamp01).ToArray(),
@@ -438,21 +398,6 @@ public partial class MainWindow
         return repeats
             .Where(item => Math.Abs(item.PrimaryScore - median) <= tolerance)
             .ToList();
-    }
-
-    private GestureCalibrationProbe? TryBuildGestureCalibrationProbe(string side, string comboKey)
-    {
-        var bends = TryBuildGestureCalibrationBends(side);
-        if (bends is null)
-        {
-            return null;
-        }
-
-        return new GestureCalibrationProbe
-        {
-            Available = true,
-            Score = ComputeGesturePreviewScore(comboKey, bends)
-        };
     }
 
     private IReadOnlyList<double>? TryBuildGestureCalibrationBends(string side)
@@ -482,7 +427,8 @@ public partial class MainWindow
         var activeCount = hand.Mappings.Values.Count(item =>
             item.Enabled
             && !string.Equals(item.MappedButton, GestureButtonCatalog.Disabled, StringComparison.OrdinalIgnoreCase));
-        var calibratedCount = hand.Mappings.Values.Count(item => item.Calibration.Calibrated);
+        var calibratedCount = GestureComboCatalog.Definitions.Count(combo =>
+            IsGestureCalibrationValid(combo.Key, GetGestureBinding(side, combo.Key), out _, out _));
         var activeCombo = GestureComboCatalog.Definitions
             .Select(combo => new
             {
@@ -492,6 +438,13 @@ public partial class MainWindow
             })
             .FirstOrDefault(item => item.Runtime.Active);
 
+        string? activeLabel = null;
+        if (activeCombo is not null)
+        {
+            var (activeA, activeB) = ResolveGestureFingers(activeCombo.Combo.Key, activeCombo.Binding);
+            activeLabel = GestureComboCatalog.BuildPairLabel(activeA, activeB);
+        }
+
         return new GestureHandDashboardState
         {
             Side = side,
@@ -500,7 +453,7 @@ public partial class MainWindow
             Summary = hand.Enabled
                 ? $"已启用 {activeCount} / 4 个组合，已完成 {calibratedCount} / 4 个组合校准。"
                 : "整只手的手势功能当前处于关闭状态。",
-            LiveSummary = BuildGestureLiveSummary(side, hand.Enabled, activeCombo?.Combo.Label, activeCombo?.Binding?.MappedButton),
+            LiveSummary = BuildGestureLiveSummary(side, hand.Enabled, activeLabel, activeCombo?.Binding?.MappedButton),
             Rows = GestureComboCatalog.Definitions.Select(combo => BuildGestureRowState(side, combo, hand)).ToArray()
         };
     }
@@ -509,19 +462,24 @@ public partial class MainWindow
     {
         var binding = GetGestureBinding(side, combo.Key);
         var runtime = _gestureRuntimeStateBySide[side][combo.Key];
-        var stateKind = ResolveGestureStateKind(hand.Enabled, binding, runtime);
-        var status = BuildGestureStatusText(side, combo.Key, hand.Enabled, binding, runtime, _vm.ShowAdvanced);
+        var (fingerA, fingerB) = ResolveGestureFingers(combo.Key, binding);
+        var calibrated = IsGestureCalibrationValid(combo.Key, binding, out _, out _);
+        var stateKind = ResolveGestureStateKind(hand.Enabled, binding, runtime, calibrated);
+        var status = BuildGestureStatusText(side, combo.Key, hand.Enabled, binding, runtime, calibrated, _vm.ShowAdvanced);
         return new GestureRowState
         {
             Side = side,
             ComboKey = combo.Key,
-            ComboLabel = combo.Label,
+            ComboLabel = GestureComboCatalog.BuildPairLabel(fingerA, fingerB),
+            FingerOptions = GestureComboCatalog.FingerOptions,
+            FingerA = fingerA,
+            FingerB = fingerB,
             Enabled = binding.Enabled,
             ButtonValue = GestureButtonCatalog.Normalize(binding.MappedButton),
             ButtonLabel = GestureButtonCatalog.GetLabel(side, binding.MappedButton),
             ButtonOptions = GestureButtonCatalog.CreateOptions(side),
-            Calibrated = binding.Calibration.Calibrated,
-            CalibrationActionLabel = binding.Calibration.Calibrated ? "重新校准" : "开始校准",
+            Calibrated = calibrated,
+            CalibrationActionLabel = calibrated ? "重新校准" : "开始校准",
             Active = runtime.Active,
             Score = runtime.Score,
             TriggerThreshold = binding.Calibration.TriggerThreshold,
@@ -529,7 +487,7 @@ public partial class MainWindow
             ConfidenceThreshold = binding.Calibration.ConfidenceThreshold,
             StatusText = status,
             StateKind = stateKind,
-            StateLabel = BuildGestureStateLabel(side, binding, runtime, stateKind),
+            StateLabel = BuildGestureStateLabel(side, binding, runtime, stateKind, calibrated),
             AdvancedText = _vm.ShowAdvanced ? BuildGestureAdvancedText(runtime, binding) : string.Empty
         };
     }
@@ -540,6 +498,7 @@ public partial class MainWindow
         bool handEnabled,
         GestureBindingConfig binding,
         GestureRuntimeLatchState runtime,
+        bool calibrated,
         bool showAdvanced)
     {
         if (!handEnabled)
@@ -557,9 +516,11 @@ public partial class MainWindow
             return "当前组合还没有映射到按键。";
         }
 
-        if (!binding.Calibration.Calibrated)
+        if (!calibrated)
         {
-            return "还没有完成校准，先用“校准整只手”记录这只手的捏合动作。";
+            return binding.Calibration.Calibrated
+                ? "这个组合的手指改过了，旧校准不再适用，点右侧的「开始校准」重新记录。"
+                : "这个组合还没有校准，点右侧的「开始校准」记录这两根手指的捏合动作。";
         }
 
         if (!showAdvanced)
@@ -574,7 +535,7 @@ public partial class MainWindow
             : $"综合 {runtime.Score:0.00}，主判据 {runtime.PrimaryScore:0.00}，还在等待更明确的两指捏合。";
     }
 
-    private static string ResolveGestureStateKind(bool handEnabled, GestureBindingConfig binding, GestureRuntimeLatchState runtime)
+    private static string ResolveGestureStateKind(bool handEnabled, GestureBindingConfig binding, GestureRuntimeLatchState runtime, bool calibrated)
     {
         if (!handEnabled
             || !binding.Enabled
@@ -583,7 +544,7 @@ public partial class MainWindow
             return "disabled";
         }
 
-        if (!binding.Calibration.Calibrated)
+        if (!calibrated)
         {
             return "needs_calibration";
         }
@@ -591,12 +552,17 @@ public partial class MainWindow
         return runtime.Active ? "active" : "ready";
     }
 
-    private static string BuildGestureStateLabel(string side, GestureBindingConfig binding, GestureRuntimeLatchState runtime, string stateKind)
+    private static string BuildGestureStateLabel(
+        string side,
+        GestureBindingConfig binding,
+        GestureRuntimeLatchState runtime,
+        string stateKind,
+        bool calibrated)
     {
         return stateKind switch
         {
             "disabled" => string.Equals(binding.MappedButton, GestureButtonCatalog.Disabled, StringComparison.OrdinalIgnoreCase) ? "未映射" : "已关闭",
-            "needs_calibration" => "待校准",
+            "needs_calibration" => calibrated ? "待命" : "待校准",
             "active" => $"触发 {GestureButtonCatalog.GetLabel(side, binding.MappedButton)}",
             _ => "待命"
         };
@@ -633,19 +599,24 @@ public partial class MainWindow
         var hand = GetGestureHandSettings(side);
         var result = new GestureButtonPublishState();
         var metricsByCombo = new Dictionary<string, GestureEvaluationMetrics>(StringComparer.OrdinalIgnoreCase);
+        var calibratedByCombo = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var combo in GestureComboCatalog.Definitions)
         {
             var binding = GetGestureBinding(side, combo.Key);
             var runtime = _gestureRuntimeStateBySide[side][combo.Key];
-            var metrics = present && !stale
-                ? ComputeGestureMetrics(combo, bends, binding.Calibration, runtime)
+            var (fingerA, fingerB) = ResolveGestureFingers(combo.Key, binding);
+            var calibrated = IsGestureCalibrationValid(combo.Key, binding, out _, out _);
+            calibratedByCombo[combo.Key] = calibrated;
+            var metrics = present && !stale && calibrated
+                ? ComputeGestureMetrics(fingerA, fingerB, bends, binding.Calibration, runtime)
                 : new GestureEvaluationMetrics();
             metricsByCombo[combo.Key] = metrics;
             runtime.RawScore = metrics.ConfidenceScore;
             runtime.PrimaryScore = metrics.PrimaryScore;
             runtime.SupportScore = metrics.SupportScore;
             runtime.StabilityScore = metrics.StabilityScore;
+            // 平滑值只用于界面和日志，触发判定一律用上面这些未平滑的分数。
             runtime.Score = SmoothGestureScore(runtime.Score, metrics.ConfidenceScore);
         }
 
@@ -662,7 +633,7 @@ public partial class MainWindow
 
             var canRun = hand.Enabled
                 && binding.Enabled
-                && binding.Calibration.Calibrated
+                && calibratedByCombo[combo.Key]
                 && !string.Equals(binding.MappedButton, GestureButtonCatalog.Disabled, StringComparison.OrdinalIgnoreCase)
                 && present
                 && !stale;
@@ -687,7 +658,7 @@ public partial class MainWindow
 
             if (runtime.Active)
             {
-                if ((metrics.PrimaryScore <= binding.Calibration.ReleaseThreshold || runtime.Score <= binding.Calibration.ReleaseThreshold)
+                if (metrics.PrimaryScore <= binding.Calibration.ReleaseThreshold
                     && nowUtc - runtime.ActivatedUtc >= GestureMinHoldWindow)
                 {
                     runtime.Active = false;
@@ -699,7 +670,7 @@ public partial class MainWindow
             {
                 if (!suppressedByDominant
                     && metrics.PrimaryScore >= binding.Calibration.TriggerThreshold
-                    && runtime.Score >= binding.Calibration.ConfidenceThreshold)
+                    && metrics.ConfidenceScore >= binding.Calibration.ConfidenceThreshold)
                 {
                     if (runtime.AboveTriggerSinceUtc == DateTime.MinValue)
                     {
@@ -748,22 +719,23 @@ public partial class MainWindow
     }
 
     private GestureEvaluationMetrics ComputeGestureMetrics(
-        GestureComboDefinition combo,
+        int fingerA,
+        int fingerB,
         IReadOnlyList<double> bends,
         GestureCalibrationConfig calibration,
         GestureRuntimeLatchState runtime)
     {
-        var thumb = Clamp01(GetBend(bends, 0));
-        var target = Clamp01(GetBend(bends, combo.TargetFingerIndex));
+        var first = Clamp01(GetBend(bends, fingerA));
+        var second = Clamp01(GetBend(bends, fingerB));
         var primary = ComputePrimaryComponent(
-            thumb,
-            target,
+            first,
+            second,
             calibration.ThumbOpenMean,
             calibration.ThumbPinchMean,
             calibration.TargetOpenMean,
             calibration.TargetPinchMean);
         var primaryProgress = NormalizeBetween(primary, calibration.PrimaryOpenScore, calibration.PrimaryPinchScore);
-        var supportIndices = GetSupportFingerIndices(combo.TargetFingerIndex);
+        var supportIndices = GetSupportFingerIndices(fingerA, fingerB);
         var supportValues = supportIndices.Select(index => Clamp01(GetBend(bends, index))).ToArray();
         var supportScore = ComputeSupportConfidence(primaryProgress, supportValues, calibration);
         var stabilityScore = Clamp01(1.0 - (Math.Abs(primary - runtime.PrimaryScore) * 0.85));
@@ -776,14 +748,6 @@ public partial class MainWindow
             StabilityScore = stabilityScore,
             ConfidenceScore = confidence
         };
-    }
-
-    private static double ComputeGesturePreviewScore(string comboKey, IReadOnlyList<double> bends)
-    {
-        var combo = GestureComboCatalog.Get(comboKey);
-        return ComputePrimaryPreviewScore(
-            Clamp01(GetBend(bends, 0)),
-            Clamp01(GetBend(bends, combo.TargetFingerIndex)));
     }
 
     private static double ComputePrimaryPreviewScore(double thumb, double target)
@@ -853,10 +817,10 @@ public partial class MainWindow
         return Clamp01(previous + ((next - previous) * alpha));
     }
 
-    private static int[] GetSupportFingerIndices(int targetFingerIndex)
+    private static int[] GetSupportFingerIndices(int fingerA, int fingerB)
     {
-        return Enumerable.Range(1, 4)
-            .Where(index => index != targetFingerIndex)
+        return Enumerable.Range(0, 5)
+            .Where(index => index != fingerA && index != fingerB)
             .ToArray();
     }
 
@@ -932,6 +896,53 @@ public partial class MainWindow
     private GestureHandSettings GetGestureHandSettings(string side)
     {
         return IsLeftSide(side) ? _config.Gestures.Left : _config.Gestures.Right;
+    }
+
+    /// <summary>
+    /// 组合里实际生效的两根手指。配置为 -1 时使用槽位默认值，保证旧配置不动也能用。
+    /// </summary>
+    private static (int A, int B) ResolveGestureFingers(string comboKey, GestureBindingConfig binding)
+    {
+        var definition = GestureComboCatalog.Get(comboKey);
+        var fingerA = NormalizeGestureFinger(binding.FingerA, definition.DefaultFingerA);
+        var fingerB = NormalizeGestureFinger(binding.FingerB, definition.DefaultFingerB);
+        if (fingerA == fingerB)
+        {
+            fingerA = definition.DefaultFingerA;
+            fingerB = definition.DefaultFingerB;
+        }
+
+        return (fingerA, fingerB);
+    }
+
+    private static int NormalizeGestureFinger(int value, int fallback)
+    {
+        return value is >= 0 and <= 4 ? value : fallback;
+    }
+
+    private static string GetGestureComboLabel(string comboKey, GestureBindingConfig binding)
+    {
+        var (fingerA, fingerB) = ResolveGestureFingers(comboKey, binding);
+        return GestureComboCatalog.BuildPairLabel(fingerA, fingerB);
+    }
+
+    /// <summary>
+    /// 校准只在"校准时的两根手指"和"当前配置的两根手指"一致时生效。
+    /// 旧版本校准没有记录手指（-1），按槽位默认手指处理。
+    /// </summary>
+    private static bool IsGestureCalibrationValid(string comboKey, GestureBindingConfig binding, out int fingerA, out int fingerB)
+    {
+        (fingerA, fingerB) = ResolveGestureFingers(comboKey, binding);
+        var calibration = binding.Calibration;
+        if (!calibration.Calibrated)
+        {
+            return false;
+        }
+
+        var definition = GestureComboCatalog.Get(comboKey);
+        var calibratedA = NormalizeGestureFinger(calibration.FingerA, definition.DefaultFingerA);
+        var calibratedB = NormalizeGestureFinger(calibration.FingerB, definition.DefaultFingerB);
+        return calibratedA == fingerA && calibratedB == fingerB;
     }
 
     private GestureBindingConfig GetGestureBinding(string side, string comboKey)

@@ -156,7 +156,17 @@ public sealed class GestureComboDefinition
 {
     public string Key { get; init; } = string.Empty;
     public string Label { get; init; } = string.Empty;
-    public int TargetFingerIndex { get; init; }
+
+    // 组合是"槽位"：卡片上固定四行，但两根手指可以由用户自选。
+    // 默认值沿用拇指 + 其余四指，保持旧配置与旧校准可直接使用。
+    public int DefaultFingerA { get; init; }
+    public int DefaultFingerB { get; init; }
+}
+
+public sealed class GestureFingerOption
+{
+    public int Value { get; init; }
+    public string Label { get; init; } = string.Empty;
 }
 
 public static class GestureComboCatalog
@@ -168,11 +178,31 @@ public static class GestureComboCatalog
 
     public static IReadOnlyList<GestureComboDefinition> Definitions { get; } = new[]
     {
-        new GestureComboDefinition { Key = ThumbIndex, Label = "拇指 + 食指", TargetFingerIndex = 1 },
-        new GestureComboDefinition { Key = ThumbMiddle, Label = "拇指 + 中指", TargetFingerIndex = 2 },
-        new GestureComboDefinition { Key = ThumbRing, Label = "拇指 + 无名指", TargetFingerIndex = 3 },
-        new GestureComboDefinition { Key = ThumbPinky, Label = "拇指 + 小指", TargetFingerIndex = 4 }
+        new GestureComboDefinition { Key = ThumbIndex, Label = "拇指 + 食指", DefaultFingerA = 0, DefaultFingerB = 1 },
+        new GestureComboDefinition { Key = ThumbMiddle, Label = "拇指 + 中指", DefaultFingerA = 0, DefaultFingerB = 2 },
+        new GestureComboDefinition { Key = ThumbRing, Label = "拇指 + 无名指", DefaultFingerA = 0, DefaultFingerB = 3 },
+        new GestureComboDefinition { Key = ThumbPinky, Label = "拇指 + 小指", DefaultFingerA = 0, DefaultFingerB = 4 }
     };
+
+    // 弯曲通道顺序固定为 thumb / index / middle / ring / pinky。
+    public static IReadOnlyList<GestureFingerOption> FingerOptions { get; } = new[]
+    {
+        new GestureFingerOption { Value = 0, Label = "拇指" },
+        new GestureFingerOption { Value = 1, Label = "食指" },
+        new GestureFingerOption { Value = 2, Label = "中指" },
+        new GestureFingerOption { Value = 3, Label = "无名指" },
+        new GestureFingerOption { Value = 4, Label = "小指" }
+    };
+
+    public static string GetFingerLabel(int index)
+    {
+        return FingerOptions.FirstOrDefault(item => item.Value == index)?.Label ?? $"F{index}";
+    }
+
+    public static string BuildPairLabel(int fingerA, int fingerB)
+    {
+        return $"{GetFingerLabel(fingerA)} + {GetFingerLabel(fingerB)}";
+    }
 
     public static GestureComboDefinition Get(string? key)
     {

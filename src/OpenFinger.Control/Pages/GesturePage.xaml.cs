@@ -78,6 +78,9 @@ public partial class GesturePage : UserControl
         target.Side = source.Side;
         target.ComboKey = source.ComboKey;
         target.ComboLabel = source.ComboLabel;
+        target.FingerOptions = source.FingerOptions;
+        target.FingerA = source.FingerA;
+        target.FingerB = source.FingerB;
         target.Enabled = source.Enabled;
         target.ButtonValue = source.ButtonValue;
         target.ButtonLabel = source.ButtonLabel;
@@ -151,15 +154,21 @@ public partial class GesturePage : UserControl
         }
     }
 
-    private async void OnCalibrateHandClick(object sender, RoutedEventArgs e)
+    private void OnFingerPairChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: string side })
+        if (_suppressEvents)
         {
-            var owner = GetOwnerWindow();
-            if (owner is not null)
-            {
-                await owner.CalibrateGestureHandAsync(side);
-            }
+            return;
         }
+
+        if (sender is not ComboBox { DataContext: GestureRowState row } combo || combo.SelectedValue is not int value)
+        {
+            return;
+        }
+
+        var isFirst = string.Equals(combo.Tag as string, "a", StringComparison.OrdinalIgnoreCase);
+        var fingerA = isFirst ? value : row.FingerA;
+        var fingerB = isFirst ? row.FingerB : value;
+        GetOwnerWindow()?.SetGestureFingerPair(row.Side, row.ComboKey, fingerA, fingerB);
     }
 }
