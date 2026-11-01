@@ -1919,6 +1919,7 @@ struct ImuAxisState {
   float qw = 1.0f, qx = 0.0f, qy = 0.0f, qz = 0.0f;
   float gbias[3] = {0.0f, 0.0f, 0.0f};
   uint32_t lastMs = 0;
+  uint32_t lastMicros = 0;   // 融合用微秒计时，比 millis 更稳
   uint32_t failCount = 0;
   uint16_t stillCount = 0;   // 连续静止采样数，用于运行时重标零偏（温漂）
 };
@@ -2062,38 +2063,71 @@ static bool si2cWriteReg(int sda, int scl, uint8_t addr, uint8_t reg, uint8_t va
   return ok;
 }
 
-// ---------------- 互补滤波 ----------------
-static void complementaryUpdate(ImuAxisState* s, float ax, float ay, float az,
-                                float gx, float gy, float gz, float dt) {
-  if (dt <= 0.0f) {
+// ---------------- 姿态融合（Mahony 四元数） ----------------
+// 全程用四元数，不经过欧拉角：手指弯到 90° 附近也不会 gimbal lock。
+// 陀螺积分 + 加速度计重力修正；加速度计权重按 |a| 偏离 1g 的程度自适应，
+// 快速运动时线性加速度很大，就基本信任陀螺。
+static void attitudeUpdate(ImuAxisState* s, float ax, float ay, float az,
+                           float gx, float gy, float gz, float dt) {
+  if (dt <= 0.0f || dt > 0.2f) {
     return;
   }
 
   const float accNorm = sqrtf(ax * ax + ay * ay + az * az);
-  if (accNorm < 0.3f) {
-    return;
+
+  float trust = 0.0f;
+  if (accNorm > 0.2f) {
+    trust = 1.0f - fabsf(accNorm - 1.0f) * 2.0f;
+    if (trust < 0.0f) trust = 0.0f;
+    if (trust > 1.0f) trust = 1.0f;
   }
 
-  const float rollAcc = atan2f(ay, az);
-  const float pitchAcc = atan2f(-ax, sqrtf(ay * ay + az * az));
+  const float qw = s->qw;
+  const float qx = s->qx;
+  const float qy = s->qy;
+  const float qz = s->qz;
 
-  const float alpha = 0.02f;
-  s->roll = (1.0f - alpha) * (s->roll + gx * dt) + alpha * rollAcc;
-  s->pitch = (1.0f - alpha) * (s->pitch + gy * dt) + alpha * pitchAcc;
-  s->yaw += gz * dt;
+  // 当前四元数预测的重力方向（机体系，Mahony 里取一半）
+  const float halfVx = qx * qz - qw * qy;
+  const float halfVy = qw * qx + qy * qz;
+  const float halfVz = qw * qw - 0.5f + qz * qz;
 
-  if (s->roll > PI) s->roll -= 2 * PI; else if (s->roll < -PI) s->roll += 2 * PI;
-  if (s->pitch > PI) s->pitch -= 2 * PI; else if (s->pitch < -PI) s->pitch += 2 * PI;
-  if (s->yaw > PI) s->yaw -= 2 * PI; else if (s->yaw < -PI) s->yaw += 2 * PI;
+  float halfEx = 0.0f;
+  float halfEy = 0.0f;
+  float halfEz = 0.0f;
+  if (trust > 0.0f) {
+    const float nx = ax / accNorm;
+    const float ny = ay / accNorm;
+    const float nz = az / accNorm;
+    halfEx = ny * halfVz - nz * halfVy;
+    halfEy = nz * halfVx - nx * halfVz;
+    halfEz = nx * halfVy - ny * halfVx;
+  }
 
-  const float cr = cosf(s->roll * 0.5f), sr = sinf(s->roll * 0.5f);
-  const float cp = cosf(s->pitch * 0.5f), sp = sinf(s->pitch * 0.5f);
-  const float cy = cosf(s->yaw * 0.5f), sy = sinf(s->yaw * 0.5f);
+  // 增益 4.0：静止时约 2.4 秒收敛到 1° 以内，再大就会把加速度计噪声带进来
+  const float kp = 4.0f * trust;
+  const float gxCorrected = gx + kp * halfEx;
+  const float gyCorrected = gy + kp * halfEy;
+  const float gzCorrected = gz + kp * halfEz;
 
-  s->qw = cr * cp * cy + sr * sp * sy;
-  s->qx = sr * cp * cy - cr * sp * sy;
-  s->qy = cr * sp * cy + sr * cp * sy;
-  s->qz = cr * cp * sy - sr * sp * cy;
+  // q += 0.5 * q ⊗ (0, ω) * dt
+  const float halfDt = 0.5f * dt;
+  s->qw += (-qx * gxCorrected - qy * gyCorrected - qz * gzCorrected) * halfDt;
+  s->qx += (qw * gxCorrected + qy * gzCorrected - qz * gyCorrected) * halfDt;
+  s->qy += (qw * gyCorrected + qz * gxCorrected - qx * gzCorrected) * halfDt;
+  s->qz += (qw * gzCorrected + qx * gyCorrected - qy * gxCorrected) * halfDt;
+
+  const float norm = sqrtf(s->qw * s->qw + s->qx * s->qx + s->qy * s->qy + s->qz * s->qz);
+  if (norm > 1e-6f) {
+    const float inv = 1.0f / norm;
+    s->qw *= inv;
+    s->qx *= inv;
+    s->qy *= inv;
+    s->qz *= inv;
+  } else {
+    s->qw = 1.0f;
+    s->qx = s->qy = s->qz = 0.0f;
+  }
 }
 
 // ---------------- 初始化 / 采样 ----------------
@@ -2150,6 +2184,7 @@ static bool imuInitSlot(uint8_t slot) {
   s->roll = s->pitch = s->yaw = 0.0f;
   s->qw = 1.0f; s->qx = 0.0f; s->qy = 0.0f; s->qz = 0.0f;
   s->lastMs = millis();
+  s->lastMicros = micros();
   s->failCount = 0;
   Serial.printf("IMU: slot%d ready (sda=%d scl=%d addr=0x%02X)\n", slot, s->sda, s->scl, s->addr);
   return true;
@@ -2191,9 +2226,12 @@ static void imuUpdateSlot(uint8_t slot) {
   const int16_t ay = (int16_t)((raw[9] << 8) | raw[8]);
   const int16_t az = (int16_t)((raw[11] << 8) | raw[10]);
 
-  const uint32_t now = millis();
-  const float dt = s->lastMs == 0 ? (1.0f / 50.0f) : (float)(now - s->lastMs) / 1000.0f;
-  s->lastMs = now;
+  const uint32_t nowUs = micros();
+  float dt = s->lastMicros == 0 ? (1.0f / 50.0f) : (float)(nowUs - s->lastMicros) * 1e-6f;
+  s->lastMicros = nowUs;
+  if (dt <= 0.0f || dt > 0.2f) {
+    dt = 1.0f / 50.0f;
+  }
 
   const float accScale = 1.0f / 16384.0f;
   const float gyroScale = (1.0f / 16.4f) * 0.017453292519943295f;
@@ -2203,9 +2241,13 @@ static void imuUpdateSlot(uint8_t slot) {
   const float gy_raw = gy * gyroScale;
   const float gz_raw = gz * gyroScale;
 
-  // 运行时零偏重标：连续静止（陀螺模长 < 0.05 rad/s ≈ 3°/s）约 2 秒后，
+  const float gxr = gx_raw - s->gbias[0];
+  const float gyr_ = gy_raw - s->gbias[1];
+  const float gzr = gz_raw - s->gbias[2];
+
+  // 运行时零偏重标：连续静止（补偿后的陀螺模长 < 0.05 rad/s ≈ 3°/s）约 2 秒后，
   // 用当前读数缓慢更新 gbias，抵消温度变化带来的漂移。
-  const float gyroMag = sqrtf(gx_raw * gx_raw + gy_raw * gy_raw + gz_raw * gz_raw);
+  const float gyroMag = sqrtf(gxr * gxr + gyr_ * gyr_ + gzr * gzr);
   if (gyroMag < 0.05f) {
     if (s->stillCount < 2000) {
       s->stillCount++;
@@ -2220,11 +2262,7 @@ static void imuUpdateSlot(uint8_t slot) {
     s->gbias[2] += (gz_raw - s->gbias[2]) * k;
   }
 
-  const float gxr = gx_raw - s->gbias[0];
-  const float gyr_ = gy_raw - s->gbias[1];
-  const float gzr = gz_raw - s->gbias[2];
-
-  complementaryUpdate(s, axg, ayg, azg, gxr, gyr_, gzr, dt > 0.5f ? 0.02f : dt);
+  attitudeUpdate(s, axg, ayg, azg, gxr, gyr_, gzr, dt);
 }
 
 static void pollImuOnly() {
