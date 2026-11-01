@@ -2149,19 +2149,9 @@ public partial class MainWindow
         return int.MinValue;
     }
 
-    // 芯片温度超过这个值就当成异常：正常佩戴 + Wi-Fi 下结温一般在 40~70℃。
-    private const int ChipTempAbnormalThresholdC = 85;
-
     private static string BuildChipTempText(int chipTempC)
     {
-        if (chipTempC == int.MinValue || chipTempC <= 0)
-        {
-            return "--";
-        }
-
-        // 固件只在 -20~125℃ 范围内给值，但片内传感器绝对精度有限，
-        // 超过 85℃ 的数字基本都是热点或越界换算，直接标成异常更明确。
-        return chipTempC >= ChipTempAbnormalThresholdC ? "温度异常" : $"{chipTempC} °C";
+        return chipTempC == int.MinValue || chipTempC <= 0 ? "--" : $"{chipTempC} °C";
     }
 
     private static string BuildBatteryVoltageText(bool available, int millivolts)
