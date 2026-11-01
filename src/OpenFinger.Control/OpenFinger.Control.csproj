@@ -28,6 +28,11 @@
     <Resource Include="Assets\GitHub.png" />
     <Resource Include="Assets\VRChat.png" />
   </ItemGroup>
+  <!-- 旧版本的固件包目录会残留在输出里，GUI 会把它当成可选固件显示出来。
+       每次构建前先清空输出目录里的 FirmwarePackages，再按当前源码目录复制。 -->
+  <Target Name="CleanStaleFirmwarePackages" BeforeTargets="PrepareForBuild">
+    <RemoveDir Directories="$(OutDir)FirmwarePackages" Condition="Exists('$(OutDir)FirmwarePackages')" />
+  </Target>
   <ItemGroup>
     <None Include="FirmwarePackages\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="FirmwareTools\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
