@@ -567,7 +567,8 @@ vr::TrackedDeviceIndex_t ResolveTrackedSource(
     vr::IVRSystem* vr_system,
     openfinger::HandSide side,
     std::array<vr::EVRControllerAxisType, vr::k_unControllerStateAxisCount>* out_axis_types,
-    std::string* out_serial);
+    std::string* out_serial,
+    vr::TrackedDeviceIndex_t exclude_index = vr::k_unTrackedDeviceIndexInvalid);
 
 bool ReadTextFile(const std::filesystem::path& path, std::string* out_text)
 {
@@ -633,6 +634,59 @@ bool RewriteBindingForDevicePath(
     return *binding_text != before;
 }
 
+bool ResetDeviceSpecificBindingPaths(std::string* binding_text)
+{
+    if (binding_text == nullptr)
+    {
+        return false;
+    }
+
+    // 上一次运行可能已经把 /user/hand/left 改成了 /devices/<system>/<serial>。
+    // 每次启动先归一化回 /user/hand/<side>，否则换了设备/序列号之后绑定会永久失效。
+    bool changed = false;
+    const std::string marker = "/devices/";
+    std::size_t pos = 0;
+    while ((pos = binding_text->find(marker, pos)) != std::string::npos)
+    {
+        const std::size_t system_end = binding_text->find('/', pos + marker.size());
+        if (system_end == std::string::npos)
+        {
+            break;
+        }
+
+        const std::size_t serial_end = binding_text->find('/', system_end + 1);
+        if (serial_end == std::string::npos)
+        {
+            break;
+        }
+
+        const std::string serial = binding_text->substr(system_end + 1, serial_end - system_end - 1);
+        const std::string lowered = ToLowerAscii(serial);
+        std::string side;
+        if (lowered.find("left") != std::string::npos)
+        {
+            side = "left";
+        }
+        else if (lowered.find("right") != std::string::npos)
+        {
+            side = "right";
+        }
+
+        if (side.empty())
+        {
+            pos = serial_end + 1;
+            continue;
+        }
+
+        const std::string replacement = "/user/hand/" + side + "/";
+        binding_text->replace(pos, serial_end + 1 - pos, replacement);
+        pos += replacement.size();
+        changed = true;
+    }
+
+    return changed;
+}
+
 bool PrepareDeviceSpecificBindings(vr::IVRSystem* vr_system)
 {
     if (vr_system == nullptr)
@@ -640,51 +694,82 @@ bool PrepareDeviceSpecificBindings(vr::IVRSystem* vr_system)
         return false;
     }
 
-    const auto binding_path = ExecutableDirectory() / "bindings_oculus_touch.json";
-    std::string binding_text;
-    if (!ReadTextFile(binding_path, &binding_text))
-    {
-        BridgeLog("bridge device binding skipped: cannot read " + binding_path.string());
-        return false;
-    }
-
-    bool changed = false;
-    for (const openfinger::HandSide side : { openfinger::HandSide::Left, openfinger::HandSide::Right })
+    std::array<openfinger::HandSide, 2> sides = { openfinger::HandSide::Left, openfinger::HandSide::Right };
+    std::array<std::string, 2> device_paths {};
+    std::array<vr::TrackedDeviceIndex_t, 2> resolved_indices = {
+        vr::k_unTrackedDeviceIndexInvalid,
+        vr::k_unTrackedDeviceIndexInvalid,
+    };
+    int source_count = 0;
+    for (const auto side : sides)
     {
         std::array<vr::EVRControllerAxisType, vr::k_unControllerStateAxisCount> axis_types {};
         std::string serial;
-        const auto source_index = ResolveTrackedSource(vr_system, side, &axis_types, &serial);
+        const auto source_index = ResolveTrackedSource(
+            vr_system,
+            side,
+            &axis_types,
+            &serial,
+            resolved_indices[side == openfinger::HandSide::Left ? 1 : 0]);
         if (source_index == vr::k_unTrackedDeviceIndexInvalid || serial.empty())
         {
             continue;
         }
 
-        const std::string device_path = BuildDeviceInputSourcePath(vr_system, source_index, serial);
-        const bool side_changed = RewriteBindingForDevicePath(
-            &binding_text,
-            side == openfinger::HandSide::Left ? "left" : "right",
-            device_path);
-        changed = changed || side_changed;
+        device_paths[source_count] = BuildDeviceInputSourcePath(vr_system, source_index, serial);
+        resolved_indices[side == openfinger::HandSide::Left ? 0 : 1] = source_index;
         BridgeLog(
             std::string("bridge device binding side=") + std::string(openfinger::ToString(side))
             + " index=" + std::to_string(source_index)
-            + " path=" + device_path);
+            + " path=" + device_paths[source_count]);
+        ++source_count;
     }
 
-    if (!changed)
+    if (source_count == 0)
     {
         BridgeLog("bridge device binding skipped: no physical sources");
         return false;
     }
 
-    if (!WriteTextFile(binding_path, binding_text))
+    // 每种 controller_type 的绑定文件都要改写成具体设备路径，否则在手套占用
+    // /user/hand/<side> 角色时，绑定会指到手套设备上，手柄的动作永远是 inactive。
+    bool any_written = false;
+    for (const char* file_name : { "bindings_oculus_touch.json", "bindings_pico_controller.json" })
     {
-        BridgeLog("bridge device binding write failed path=" + binding_path.string());
-        return false;
+        const auto binding_path = ExecutableDirectory() / file_name;
+        std::string binding_text;
+        if (!ReadTextFile(binding_path, &binding_text))
+        {
+            BridgeLog("bridge device binding skipped: cannot read " + binding_path.string());
+            continue;
+        }
+
+        bool changed = ResetDeviceSpecificBindingPaths(&binding_text);
+        for (int index = 0; index < source_count; ++index)
+        {
+            changed = RewriteBindingForDevicePath(
+                &binding_text,
+                sides[index] == openfinger::HandSide::Left ? "left" : "right",
+                device_paths[index]) || changed;
+        }
+
+        if (!changed)
+        {
+            BridgeLog("bridge device binding unchanged " + binding_path.string());
+            continue;
+        }
+
+        if (!WriteTextFile(binding_path, binding_text))
+        {
+            BridgeLog("bridge device binding write failed path=" + binding_path.string());
+            continue;
+        }
+
+        any_written = true;
+        BridgeLog("bridge device binding written path=" + binding_path.string());
     }
 
-    BridgeLog("bridge device binding written path=" + binding_path.string());
-    return true;
+    return any_written;
 }
 
 bool RefreshDeviceSourceHandle(
@@ -1024,7 +1109,8 @@ vr::TrackedDeviceIndex_t ResolveTrackedSource(
     vr::IVRSystem* vr_system,
     openfinger::HandSide side,
     std::array<vr::EVRControllerAxisType, vr::k_unControllerStateAxisCount>* out_axis_types,
-    std::string* out_serial)
+    std::string* out_serial,
+    vr::TrackedDeviceIndex_t exclude_index)
 {
     if (vr_system == nullptr)
     {
@@ -1036,8 +1122,20 @@ vr::TrackedDeviceIndex_t ResolveTrackedSource(
     std::string best_serial;
     int best_score = std::numeric_limits<int>::min();
 
+    // 兜底用：属性判不出左右、但确实存在的控制器（例如手套抢走角色后 role hint 被清空，
+    // 而 Index 的序列号 LHR-xxxx 里又没有 left/right 字样）。
+    int unmatched_count = 0;
+    vr::TrackedDeviceIndex_t unmatched_index = vr::k_unTrackedDeviceIndexInvalid;
+    std::array<vr::EVRControllerAxisType, vr::k_unControllerStateAxisCount> unmatched_axis_types {};
+    std::string unmatched_serial;
+
     for (vr::TrackedDeviceIndex_t index = 0; index < vr::k_unMaxTrackedDeviceCount; ++index)
     {
+        if (index == exclude_index)
+        {
+            continue;
+        }
+
         std::string serial;
         if (!IsEligibleTrackedSource(vr_system, index, &serial))
         {
@@ -1057,6 +1155,10 @@ vr::TrackedDeviceIndex_t ResolveTrackedSource(
 
         if (!CandidateMatchesSide(vr_system, index, side, serial, model_number, registered_device_type))
         {
+            ++unmatched_count;
+            unmatched_index = index;
+            unmatched_axis_types = axis_types;
+            unmatched_serial = serial;
             continue;
         }
 
@@ -1070,6 +1172,18 @@ vr::TrackedDeviceIndex_t ResolveTrackedSource(
         best_axis_types = axis_types;
         best_serial = serial;
         best_score = score;
+    }
+
+    if (best_index == vr::k_unTrackedDeviceIndexInvalid && unmatched_count == 1)
+    {
+        best_index = unmatched_index;
+        best_axis_types = unmatched_axis_types;
+        best_serial = unmatched_serial;
+        BridgeLog(
+            std::string("bridge source fallback side=") + std::string(openfinger::ToString(side))
+            + " index=" + std::to_string(unmatched_index)
+            + " serial=" + unmatched_serial
+            + " reason=only-unmatched-controller");
     }
 
     if (best_index == vr::k_unTrackedDeviceIndexInvalid)
@@ -1557,6 +1671,7 @@ int main()
             {
                 std::cout << "Connected to SteamVR runtime\n";
                 IdentifyBridgeApplication(openvr_api);
+                PrepareDeviceSpecificBindings(vr_system);
                 action_input_ready = false;
             }
         }
@@ -1570,10 +1685,24 @@ int main()
         for (const openfinger::HandSide side : { openfinger::HandSide::Left, openfinger::HandSide::Right })
         {
             const std::size_t slot = side == openfinger::HandSide::Left ? 0 : 1;
-            if (!IsEligibleTrackedSource(vr_system, source_indices[slot], nullptr))
+            bool source_still_valid = IsEligibleTrackedSource(vr_system, source_indices[slot], nullptr);
+            if (source_still_valid && !source_serials[slot].empty())
+            {
+                // 设备索引会被 SteamVR 复用：串号对不上就重新选，避免把另一只手/新设备当成原来那只。
+                const std::string current_serial = GetTrackedDeviceString(
+                    vr_system, source_indices[slot], vr::Prop_SerialNumber_String);
+                source_still_valid = current_serial == source_serials[slot];
+            }
+
+            if (!source_still_valid)
             {
                 source_serials[slot].clear();
-                source_indices[slot] = ResolveTrackedSource(vr_system, side, &axis_types[slot], &source_serials[slot]);
+                source_indices[slot] = ResolveTrackedSource(
+                    vr_system,
+                    side,
+                    &axis_types[slot],
+                    &source_serials[slot],
+                    source_indices[side == openfinger::HandSide::Left ? 1 : 0]);
             }
 
             if (source_indices[slot] != logged_source_indices[slot])

@@ -85,6 +85,9 @@ add_custom_command(TARGET openfinger_controller_bridge POST_BUILD
         "${CMAKE_CURRENT_SOURCE_DIR}/src/OpenFinger.ControllerBridge/resources/bindings_oculus_touch.json"
         "$<TARGET_FILE_DIR:openfinger_controller_bridge>/bindings_oculus_touch.json"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/OpenFinger.ControllerBridge/resources/bindings_pico_controller.json"
+        "$<TARGET_FILE_DIR:openfinger_controller_bridge>/bindings_pico_controller.json"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/src/OpenFinger.ControllerBridge/resources/openfinger_bridge.vrmanifest"
         "$<TARGET_FILE_DIR:openfinger_controller_bridge>/openfinger_bridge.vrmanifest"
 )

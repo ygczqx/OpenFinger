@@ -22,6 +22,19 @@
 - 新增 `tools/check_firmware_packages.py`：校验固件包的镜像结构、XOR 校验和、追加 SHA-256、
   分区表、manifest 偏移、版本字符串以及 POT/IMU 变体指纹。
 
+ControllerBridge：
+
+- 新增 `bindings_pico_controller.json` 并注册进 `actions.json`；`PrepareDeviceSpecificBindings()`
+  之前是死代码（从未调用），现在会真正把绑定改写成具体设备路径，并在每次启动前归一化回
+  `/user/hand/<side>`，避免换设备后绑定永久失效。
+- 读取路径修正：action 数据必须 `bActive` 才算读到；始终先用 legacy `GetControllerState`
+  建立基线，再覆盖真正 active 的 action 字段（之前只读 action，后台运行时每帧转发 0）。
+- 设备匹配兜底：左右手不会选中同一台控制器；role / role hint / 序列号都判不出左右时
+  （例如 Index 的 `LHR-xxxx` 序列号）使用唯一一台未匹配的控制器；已选中的手柄只在同一
+  索引上串号一致时继续使用。
+- 已知限制：PICO（vrlink）驱动不填充 legacy 控制器状态，后台进程也拿不到 action 数据，
+  所以 PICO 上仍无法转发手柄输入；Valve Index / HTC Vive 走 legacy 路径可以工作。
+
 GUI：
 
 - 固件页移除「固件来源」卡片和「匹配建议」，只读取随程序发布的内置固件包；
