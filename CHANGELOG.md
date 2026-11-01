@@ -49,6 +49,10 @@ GUI：
 - 校准和算法文档同步更新（`docs/gesture-algorithm.md`）。
 - 清理绑定旧版本号的一次性脚本（`tools/` 下 6 个），并把 `docs/protocol.md` 的示例版本改为当前版本。
 
+- 预览页骨架改为驱动当前使用的 Valve Index 参考骨架：姿态表由
+  `tools/gen_hand_pose_tables.py` 从 `HandSkeletonPose.h` 生成，按五指弯曲度做位置插值 +
+  四元数 slerp，与 SteamVR 里看到的骨架一致。
+
 OpenFingerKit / 启动流程：
 
 - 「启动 SteamVR」按钮改为只启动 SteamVR，不再顺带拉起 OpenFingerKit、也不再强制写

@@ -7,7 +7,7 @@
              mc:Ignorable="d">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="40,36,40,36" MaxWidth="1080">
-            <controls:PageHeader Title="预览" Description="按 VRChat 手部骨架（Wrist + 五指各三段）实时渲染右手姿态。" />
+            <controls:PageHeader Title="预览" Description="按驱动当前的 Valve Index 参考骨架（31 骨，张开/握拳插值）实时渲染右手姿态。" />
 
             <Border Style="{StaticResource CardBorderStyle}" Padding="24">
                 <StackPanel>
@@ -30,7 +30,7 @@
                         <Viewport3D x:Name="HandViewport" />
                     </Border>
 
-                    <TextBlock Text="拖拽可旋转查看；弯曲手指时骨架实时跟随（掌骨 + 近节 / 中节 / 远节逐级转动）。"
+                    <TextBlock Text="拖拽可旋转查看；弯曲手指时 31 根骨骼按驱动的姿态表逐骨插值，与 SteamVR 里看到的骨架一致。"
                                FontSize="12"
                                Foreground="{DynamicResource BrushSubText}"
                                HorizontalAlignment="Center"
