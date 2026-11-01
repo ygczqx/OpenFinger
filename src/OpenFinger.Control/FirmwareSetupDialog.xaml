@@ -127,46 +127,15 @@
                                    Margin="0,0,0,14"
                                    TextWrapping="Wrap" />
 
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="16" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="追踪开关 GPIO" Style="{StaticResource InputLabelStyle}" />
-                                <ComboBox x:Name="TrackingSwitchComboBox" Style="{StaticResource SelectInputStyle}" Margin="0,0,0,12" />
-
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="开关模式" Style="{StaticResource InputLabelStyle}" />
-                                <ComboBox x:Name="TrackingModeComboBox" Style="{StaticResource SelectInputStyle}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*" />
-                        <ColumnDefinition Width="8" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="8" />
-                        <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                        <TextBlock Text="震动反馈 GPIO" Style="{StaticResource InputLabelStyle}" Margin="0,0,0,12" />
-                        <ComboBox x:Name="HapticComboBox" Style="{StaticResource SelectInputStyle}" />
+                        <StackPanel Margin="0,0,0,12">
+                            <TextBlock Text="追踪开关 GPIO" Style="{StaticResource InputLabelStyle}" />
+                            <ComboBox x:Name="TrackingSwitchComboBox" Style="{StaticResource SelectInputStyle}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="2">
-                        <TextBlock Text="震动强度" Style="{StaticResource InputLabelStyle}" Margin="0,0,0,12" />
-                        <ComboBox x:Name="HapticDutyComboBox" Style="{StaticResource SelectInputStyle}" />
+
+                        <StackPanel Margin="0,0,0,12">
+                            <TextBlock Text="震动反馈 GPIO" Style="{StaticResource InputLabelStyle}" />
+                            <ComboBox x:Name="HapticComboBox" Style="{StaticResource SelectInputStyle}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="4">
-                        <TextBlock Text="震动时间" Style="{StaticResource InputLabelStyle}" Margin="0,0,0,12" />
-                        <ComboBox x:Name="HapticPulseComboBox" Style="{StaticResource SelectInputStyle}" />
-                        </StackPanel>
-                        </Grid>
 
                         <Border BorderBrush="{DynamicResource BrushBorder}"
                                 BorderThickness="1"

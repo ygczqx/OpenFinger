@@ -55,28 +55,7 @@ public partial class FirmwareSetupDialog : Window
             .ToList();
         ConfigurePinCombo(HapticComboBox, hapticOptions, vm.FirmwareHapticPin);
 
-        // 震动强度 / 时间：默认"不使用"，选中引脚后自动切到"中"
-        var hapticDutyOptions = new List<FirmwarePinOption>
-        {
-            new() { Value = -1, Label = "不使用" },
-            new() { Value = 150, Label = "低" },
-            new() { Value = 200, Label = "中" },
-            new() { Value = 255, Label = "高" },
-        };
-        var hapticPulseOptions = new List<FirmwarePinOption>
-        {
-            new() { Value = -1, Label = "不使用" },
-            new() { Value = 150, Label = "短" },
-            new() { Value = 200, Label = "中" },
-            new() { Value = 250, Label = "长" },
-        };
-        ConfigurePinCombo(HapticDutyComboBox, hapticDutyOptions, vm.FirmwareHapticDuty);
-        ConfigurePinCombo(HapticPulseComboBox, hapticPulseOptions, vm.FirmwareHapticPulseMs);
-
-        if (HapticComboBox is not null)
-        {
-            HapticComboBox.SelectionChanged += OnHapticPinChanged;
-        }
+        // 震动强度 / 时长已从界面移除，使用固件默认值
         ConfigurePinCombo(JoystickVrxComboBox, optionalAdcOptions, vm.FirmwareJoystickVrxPin);
 
         // 选了 VRX 之后，VRY / SW 自动"顺延"选择相邻引脚（递增：VRX → VRY → SW）
@@ -107,12 +86,6 @@ public partial class FirmwareSetupDialog : Window
 
         ConfigurePinCombo(ButtonBComboBox, buttonOptions, -1);
 
-        TrackingModeComboBox.ItemsSource = trackingModes;
-        TrackingModeComboBox.DisplayMemberPath = nameof(FirmwareModeOption.Label);
-        TrackingModeComboBox.SelectedValuePath = nameof(FirmwareModeOption.Value);
-        TrackingModeComboBox.SelectedValue = string.IsNullOrWhiteSpace(vm.FirmwareTrackingSwitchMode)
-            ? "disabled"
-            : vm.FirmwareTrackingSwitchMode;
 
         AttachValidationHandlers();
         RefreshShareStates();
@@ -127,44 +100,14 @@ public partial class FirmwareSetupDialog : Window
     public int TrackingSwitchPin => GetSelectedPin(TrackingSwitchComboBox);
     public int HapticPin => GetSelectedPin(HapticComboBox);
 
-    public int HapticDuty => GetSelectedPin(HapticDutyComboBox);
+    /// <summary>震动强度使用固件默认值（255 = 最强）。</summary>
+    public int HapticDuty => 255;
 
-    public int HapticPulseMs => GetSelectedPin(HapticPulseComboBox);
+    /// <summary>震动时长使用固件默认值（200 ms）。</summary>
+    public int HapticPulseMs => 200;
 
-    /// <summary>
-    /// 指定了震动反馈引脚后，强度与时间自动切到"中"（200 / 200）。
-    /// </summary>
-    private void OnHapticPinChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressJoystickAutoFill)
-        {
-            return;
-        }
-
-        if (GetSelectedPin(HapticComboBox) < 0)
-        {
-            return;
-        }
-
-        _suppressJoystickAutoFill = true;
-        try
-        {
-            if (GetSelectedPin(HapticDutyComboBox) < 0)
-            {
-                HapticDutyComboBox.SelectedValue = 200;
-            }
-
-            if (GetSelectedPin(HapticPulseComboBox) < 0)
-            {
-                HapticPulseComboBox.SelectedValue = 200;
-            }
-        }
-        finally
-        {
-            _suppressJoystickAutoFill = false;
-        }
-    }
-    public string TrackingSwitchMode => TrackingModeComboBox.SelectedValue as string ?? "disabled";
+    /// <summary>开关模式已从界面移除，固定为"切换追踪"。</summary>
+    public string TrackingSwitchMode => "toggle";
     public int JoystickVrxPin => GetSelectedPin(JoystickVrxComboBox);
     public int JoystickVryPin => GetSelectedPin(JoystickVryComboBox);
     public int JoystickSwPin => GetSelectedPin(JoystickSwComboBox);
@@ -348,7 +291,6 @@ public partial class FirmwareSetupDialog : Window
                      .Concat(new[]
                      {
                          TrackingSwitchComboBox,
-                         TrackingModeComboBox,
                          JoystickVrxComboBox,
                          JoystickVryComboBox,
                          JoystickSwComboBox,
@@ -378,14 +320,6 @@ public partial class FirmwareSetupDialog : Window
 
     private void RefreshValidationState()
     {
-        var trackingPin = TrackingSwitchPin;
-        if (trackingPin < 0)
-        {
-            TrackingModeComboBox.SelectedValue = "disabled";
-        }
-
-        TrackingModeComboBox.IsEnabled = trackingPin >= 0;
-
         var message = BuildValidationMessage();
         var hasError = !string.IsNullOrWhiteSpace(message);
         ValidationBorder.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
@@ -600,7 +534,6 @@ public partial class FirmwareSetupDialog : Window
         PinkyShareComboBox.SelectedValue = string.Empty;
 
         TrackingSwitchComboBox.SelectedValue = _defaultConfig.TrackingSwitchPin;
-        TrackingModeComboBox.SelectedValue = _defaultConfig.TrackingSwitchMode;
         JoystickVrxComboBox.SelectedValue = _defaultConfig.JoystickVrxPin;
         JoystickVryComboBox.SelectedValue = _defaultConfig.JoystickVryPin;
         JoystickSwComboBox.SelectedValue = _defaultConfig.JoystickSwPin;
