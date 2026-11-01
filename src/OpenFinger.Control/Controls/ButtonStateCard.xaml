@@ -1,0 +1,23 @@
+<UserControl x:Class="OpenFinger.Control.Controls.ButtonStateCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <Border x:Name="RootBorder" Style="{StaticResource CardBorderStyle}" Padding="12,9">
+        <DockPanel LastChildFill="True">
+            <Ellipse x:Name="StateDot"
+                     Width="10"
+                     Height="10"
+                     Fill="{DynamicResource BrushTrack}"
+                     DockPanel.Dock="Right"
+                     VerticalAlignment="Center" />
+            <TextBlock x:Name="LabelText"
+                       Text="{Binding ButtonLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       FontSize="13"
+                       FontWeight="Medium"
+                       Foreground="{DynamicResource BrushSubText}"
+                       VerticalAlignment="Center" />
+        </DockPanel>
+    </Border>
+</UserControl>

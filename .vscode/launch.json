@@ -1,0 +1,37 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "OpenFinger.Control (Debug)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "OpenFinger: 仅构建 GUI (Debug)",
+      "program": "${workspaceFolder}/src/OpenFinger.Control/bin/Debug/net10.0-windows10.0.26100.0/OpenFinger.Control.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}/src/OpenFinger.Control/bin/Debug/net10.0-windows10.0.26100.0",
+      "console": "internalConsole",
+      "stopAtEntry": false
+    },
+    {
+      "name": "openfinger_service (Debug)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "preLaunchTask": "OpenFinger: 仅构建 Service (Debug)",
+      "program": "${workspaceFolder}/build/Debug/openfinger_service.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}/build/Debug",
+      "console": "externalTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "openfinger_controller_bridge (Debug)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/Debug/openfinger_controller_bridge.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}/build/Debug",
+      "console": "externalTerminal",
+      "stopAtEntry": false
+    }
+  ]
+}

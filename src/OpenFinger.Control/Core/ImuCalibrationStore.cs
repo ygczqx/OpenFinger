@@ -1,0 +1,150 @@
+using System.IO;
+using System.Text.Json;
+
+namespace OpenFinger.Control.Core;
+
+/// <summary>单根手指的 IMU 校准结果。</summary>
+public sealed class ImuFingerCalibration
+{
+    /// <summary>这根手指是否参与校准（没装 IMU 或某一步没采到数据时为 false）。</summary>
+    public bool Valid { get; set; } = true;
+
+    /// <summary>手指伸直时 hand⁻¹ × finger 的四元数，用来消掉 IMU 安装角。</summary>
+    public double RefW { get; set; } = 1.0;
+    public double RefX { get; set; }
+    public double RefY { get; set; }
+    public double RefZ { get; set; }
+
+    /// <summary>张开时相对参考姿态的 curl（度）。</summary>
+    public double OpenDeg { get; set; }
+
+    /// <summary>握拳时相对参考姿态的 curl（度）。</summary>
+    public double FistDeg { get; set; } = 90.0;
+}
+
+/// <summary>一只手（左/右）的 IMU 校准结果。</summary>
+public sealed class ImuHandCalibration
+{
+    /// <summary>存档格式版本：2 起 curl 用带符号的 pitch，旧版（绝对值）读出来后会被忽略，需要重新校准。</summary>
+    public int Version { get; set; } = 2;
+
+    public string Side { get; set; } = "right";
+    public DateTime CalibratedUtc { get; set; } = DateTime.UtcNow;
+    public List<ImuFingerCalibration> Fingers { get; set; } = new();
+
+    public ImuHandCalibration Clone() => new()
+    {
+        Version = Version,
+        Side = Side,
+        CalibratedUtc = CalibratedUtc,
+        Fingers = Fingers.Select(f => new ImuFingerCalibration
+        {
+            Valid = f.Valid,
+            RefW = f.RefW,
+            RefX = f.RefX,
+            RefY = f.RefY,
+            RefZ = f.RefZ,
+            OpenDeg = f.OpenDeg,
+            FistDeg = f.FistDeg,
+        }).ToList(),
+    };
+}
+
+/// <summary>
+/// IMU 三姿态校准（伸直 / 张开 / 握拳）的结果存档。
+/// 只存在本机 %LOCALAPPDATA%\OpenFinger\imu_calibration.json。
+/// </summary>
+public static class ImuCalibrationStore
+{
+    private static readonly object Gate = new();
+
+    private static string FilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "OpenFinger",
+        "imu_calibration.json");
+
+    public static ImuHandCalibration? Load(string side)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                if (!File.Exists(FilePath))
+                {
+                    return null;
+                }
+
+                var list = JsonSerializer.Deserialize<List<ImuHandCalibration>>(File.ReadAllText(FilePath));
+                return list?.FirstOrDefault(item =>
+                    string.Equals(item.Side, side, StringComparison.OrdinalIgnoreCase)
+                    && item.Version >= 2
+                    && item.Fingers.Count == 5);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static void Save(ImuHandCalibration calibration)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                var directory = Path.GetDirectoryName(FilePath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                var list = new List<ImuHandCalibration>();
+                if (File.Exists(FilePath))
+                {
+                    try
+                    {
+                        list = JsonSerializer.Deserialize<List<ImuHandCalibration>>(File.ReadAllText(FilePath)) ?? new();
+                    }
+                    catch
+                    {
+                        list = new();
+                    }
+                }
+
+                list.RemoveAll(item => string.Equals(item.Side, calibration.Side, StringComparison.OrdinalIgnoreCase));
+                list.Add(calibration);
+                File.WriteAllText(
+                    FilePath,
+                    JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            }
+        }
+        catch
+        {
+            // 存档失败不影响运行
+        }
+    }
+
+    public static void Clear(string side)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                if (!File.Exists(FilePath))
+                {
+                    return;
+                }
+
+                var list = JsonSerializer.Deserialize<List<ImuHandCalibration>>(File.ReadAllText(FilePath)) ?? new();
+                list.RemoveAll(item => string.Equals(item.Side, side, StringComparison.OrdinalIgnoreCase));
+                File.WriteAllText(
+                    FilePath,
+                    JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            }
+        }
+        catch
+        {
+        }
+    }
+}

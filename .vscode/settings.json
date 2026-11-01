@@ -1,0 +1,42 @@
+{
+  "// 说明": "OpenFinger 使用 CMake(MSVC) 构建 C++，dotnet 构建 WPF GUI。此处让 VS Code 与 x.py 的路径约定保持一致。",
+
+  "cmake.sourceDirectory": "${workspaceFolder}",
+  "cmake.buildDirectory": "${workspaceFolder}/build",
+  "cmake.generator": "Visual Studio 17 2022",
+  "cmake.platform": "x64",
+  "cmake.configureArgs": ["-A", "x64"],
+  "cmake.configureOnOpen": false,
+  "cmake.useCMakePresets": "never",
+
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.default.cppStandard": "c++17",
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/src/OpenFinger.Core",
+    "${workspaceFolder}/third_party/openvr/headers",
+    "${workspaceFolder}/build/generated"
+  ],
+
+  "files.encoding": "utf8",
+  "files.eol": "\n",
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true,
+
+  "files.exclude": {
+    "**/bin": true,
+    "**/obj": true,
+    "**/.pio": true,
+    "**/.vs": true
+  },
+  "search.exclude": {
+    "build": true,
+    "dist": true,
+    "src/drivers/openfinger/bin": true,
+    "third_party": true
+  },
+  "files.associations": {
+    "*.iss": "ini",
+    "*.vrmanifest": "json",
+    "*.vrsettings": "json"
+  }
+}

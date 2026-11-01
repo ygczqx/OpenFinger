@@ -1,0 +1,38 @@
+# Changelog
+
+## 0.3.1
+
+固件健壮性与配置一致性修复。
+
+固件：
+
+- 新增 Wi-Fi 链路状态机：连接超时/掉线不再停在 `error`，由固件按 2/4/8/16/30 s 退避重连，不需要再拔电重启。
+- `adc_mask` 真正被解析；只下发 `role` 不再把它重置成 `31`。
+- ADC 采样去掉每样本 150 µs 忙等，采样数 8 → 4，一帧从 ~7.6 ms 降到 ~1.5 ms；帧节拍改为累加，30 Hz 不再掉到 ~28 Hz。
+- NeoPixel/LED 只在状态变化时写，不再每轮 loop 重写。
+- 心跳 1 s → 1.5 s；`statusJson()` 加了 `reserve()`、去掉副作用（电池 2 s 采样一次，tracking 用缓存值）。
+- `loop()` 里 tracking 变化判断改为前后对比（原来是永远相等的死代码）。
+- UDP 控制通道只接受 `host_ip` 来源，`OFRESET` 仅允许 USB 串口。
+- 修正 `#ifndef` 嵌套错误（按键默认值曾被嵌在电池满压的条件块里）。
+- IMU 配置真正持久化：`imu_sda_list` / `imu_scl_list` / `imu_hz` / `imu_map` 原先在 `prefs` 未 `begin()`
+  的情况下 `putString`，写入被静默丢弃（启动日志里是 `imu_sda_list NOT_FOUND`），导致配好 IMU 引脚后
+  一重启就回到全 `-1`、IMU 页永远「等待数据」。现在统一在 `saveRuntimeConfig()` 里落盘。
+- IMU 引脚冲突检查：SDA/SCL 与手指 ADC / 摇杆 / 马达 / 按键引脚重叠时直接拒绝配置并报错，
+  不再写入一个必然不应答的配置。
+
+GUI：
+
+- 佩戴方式修改不再被 3 秒刷新覆盖：新增 12 s「待确认角色」窗口，改角色时作废串口/心跳缓存；设备回执、拒绝、无回执都会写进 `debug-role.log` 并在状态栏提示。
+- 固件页引脚候选统一为 `GPIO1~13`（C3/S3 一致）。
+- 文档：新增 VRChat 手指追踪绑定说明、Wi-Fi 掉线自恢复说明、UDP 控制通道约束。
+
+## 0.1.0
+
+Initial cleaned OpenFinger repository baseline.
+
+- Removed deprecated `OpenFingerGUI` dependency and temporary Python prototype files.
+- Added unified `VERSION` and `PROTOCOL_VERSION` files.
+- Added generated version outputs for C#, C++/CMake, firmware, and SteamVR manifests.
+- Rebuilt `x.py` as the single build, firmware, packaging, cleaning, and version-generation entry point.
+- Added documentation for architecture, protocol, build flow, versioning, and cleanup decisions.
+- Cleaned checked-in build/cache artifacts from the source tree.

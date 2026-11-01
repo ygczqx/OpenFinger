@@ -1,0 +1,140 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "OpenFinger: 完整构建 (Debug)",
+      "detail": "python x.py build --config Debug：C++ (CMake/MSVC) + WPF GUI",
+      "type": "shell",
+      "command": "python",
+      "args": ["x.py", "build", "--config", "Debug"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$msCompile"],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "OpenFinger: 构建并启动 GUI (Debug)",
+      "detail": "先构建 C++ 与 GUI，再启动 OpenFinger.Control。等价于 x.py run 但不碰固件（无需 PlatformIO）。",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "CMake: 构建 C++ (Debug)",
+        "OpenFinger: 仅构建 GUI (Debug)",
+        "OpenFinger: 启动 GUI (Debug)"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "CMake: 配置 (Visual Studio 17 2022 / x64)",
+      "detail": "cmake -S . -B build -G \"Visual Studio 17 2022\" -A x64",
+      "type": "shell",
+      "command": "cmake",
+      "args": [
+        "-S", "${workspaceFolder}",
+        "-B", "${workspaceFolder}/build",
+        "-G", "Visual Studio 17 2022",
+        "-A", "x64"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "CMake: 构建 C++ (Debug)",
+      "detail": "cmake --build build --config Debug",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "${workspaceFolder}/build", "--config", "Debug"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": ["$msCompile"],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "CMake: 构建 C++ (Release)",
+      "detail": "cmake --build build --config Release",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "${workspaceFolder}/build", "--config", "Release"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": ["$msCompile"]
+    },
+    {
+      "label": "OpenFinger: 仅构建 GUI (Debug)",
+      "detail": "dotnet build src/OpenFinger.Control/OpenFinger.Control.csproj",
+      "type": "shell",
+      "command": "dotnet",
+      "args": [
+        "build",
+        "${workspaceFolder}/src/OpenFinger.Control/OpenFinger.Control.csproj",
+        "-c", "Debug"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$msCompile"],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "OpenFinger: 仅构建 Driver (Release)",
+      "detail": "python x.py driver --config Release",
+      "type": "shell",
+      "command": "python",
+      "args": ["x.py", "driver", "--config", "Release"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$msCompile"]
+    },
+    {
+      "label": "OpenFinger: 仅构建 Service (Debug)",
+      "detail": "python x.py service --config Debug",
+      "type": "shell",
+      "command": "python",
+      "args": ["x.py", "service", "--config", "Debug"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$msCompile"]
+    },
+    {
+      "label": "OpenFinger: 同步版本文件",
+      "detail": "python x.py version：由 VERSION / PROTOCOL_VERSION 生成 C++、C#、固件版本文件",
+      "type": "shell",
+      "command": "python",
+      "args": ["x.py", "version"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OpenFinger: 固件构建 (esp32c3)",
+      "detail": "需要 PlatformIO (pio) 已安装",
+      "type": "shell",
+      "command": "python",
+      "args": ["x.py", "firmware", "--board", "esp32c3"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OpenFinger: 打包 (Release)",
+      "detail": "python x.py package --config Release",
+      "type": "shell",
+      "command": "python",
+      "args": ["x.py", "package", "--config", "Release"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OpenFinger: 清理构建产物",
+      "detail": "python x.py clean：删除 build/、dist/、GUI bin/obj、固件 .pio",
+      "type": "shell",
+      "command": "python",
+      "args": ["x.py", "clean"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OpenFinger: 启动 GUI (Debug)",
+      "detail": "直接启动已构建的 OpenFinger.Control.exe，不重新构建",
+      "type": "shell",
+      "command": "${workspaceFolder}/src/OpenFinger.Control/bin/Debug/net10.0-windows10.0.26100.0/OpenFinger.Control.exe",
+      "options": {
+        "cwd": "${workspaceFolder}/src/OpenFinger.Control/bin/Debug/net10.0-windows10.0.26100.0"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

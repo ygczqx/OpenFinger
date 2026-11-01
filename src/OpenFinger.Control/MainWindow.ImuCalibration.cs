@@ -1,0 +1,357 @@
+using System.Windows.Media.Media3D;
+using OpenFinger.Control.Core;
+
+namespace OpenFinger.Control;
+
+/// <summary>
+/// IMU 两姿态校准：手指向前伸直 → 握拳（弯曲到底）。
+///
+/// 伸直那一步记下每根手指相对手背的姿态，作为 0 点（同时消掉 IMU 安装角）；
+/// 握拳那一步给出 1 点。运行时把实测角度线性映射到 0..1 交给驱动。
+///
+/// 不要求 6 颗 IMU 全在：只有手背 + 任意几根手指时，就只校准那几根，
+/// 其余手指继续走原来的自动基线换算。
+/// </summary>
+public partial class MainWindow
+{
+    private static readonly string[] ImuFingerNames = { "拇指", "食指", "中指", "无名指", "小指" };
+
+    private ImuHandCalibration? _imuCalibration;
+    private bool _imuCalibrationLoaded;
+    private bool _imuCalibrationRunning;
+
+    private async void OnImuCalibrationRequested(object? sender, EventArgs e)
+    {
+        await RunImuCalibrationAsync();
+    }
+
+    private void EnsureImuCalibrationLoaded()
+    {
+        if (_imuCalibrationLoaded)
+        {
+            return;
+        }
+
+        _imuCalibrationLoaded = true;
+        var side = ResolveImuHandSide();
+        _imuCalibration = ImuCalibrationStore.Load(side);
+        UpdateImuCalibrationSummary();
+    }
+
+    private static int ValidFingerCount(ImuHandCalibration? calibration)
+        => calibration?.Fingers.Count(f => f.Valid) ?? 0;
+
+    private static string DescribeValidFingers(ImuHandCalibration calibration)
+    {
+        var names = new List<string>();
+        for (var finger = 0; finger < calibration.Fingers.Count && finger < ImuFingerNames.Length; finger++)
+        {
+            if (calibration.Fingers[finger].Valid)
+            {
+                names.Add(ImuFingerNames[finger]);
+            }
+        }
+
+        return names.Count == 0 ? "无" : string.Join("、", names);
+    }
+
+    private void UpdateImuCalibrationSummary()
+    {
+        if (ImuPageView is null)
+        {
+            return;
+        }
+
+        if (_imuCalibration is null || ValidFingerCount(_imuCalibration) == 0)
+        {
+            ImuPageView.SetCalibrationState(false, "未校准：弯曲量按连接后的自动基线换算。", null);
+            return;
+        }
+
+        var valid = _imuCalibration.Fingers.Where(f => f.Valid).ToList();
+        var sideName = _imuCalibration.Side == "left" ? "左手" : "右手";
+        ImuPageView.SetCalibrationState(
+            false,
+            $"已校准（{sideName}，{valid.Count} 根手指：{DescribeValidFingers(_imuCalibration)}）"
+            + $" {_imuCalibration.CalibratedUtc.ToLocalTime():MM-dd HH:mm}："
+            + $"张开 {valid.Average(f => f.OpenDeg):F0}° / 握拳 {valid.Average(f => f.FistDeg):F0}°。",
+            null);
+    }
+
+    private async Task RunImuCalibrationAsync()
+    {
+        if (_imuCalibrationRunning)
+        {
+            return;
+        }
+
+        _imuCalibrationRunning = true;
+        try
+        {
+            var page = ImuPageView;
+            if (page is null)
+            {
+                return;
+            }
+
+            var steps = new (string Title, string Detail)[]
+            {
+                ("① 手指向前伸直", "五指并拢、手指向前伸直，手腕自然平放"),
+                ("② 握拳", "用力握拳到底，保持住"),
+            };
+
+            var captured = new List<Quaternion?[]>();
+            for (var step = 0; step < steps.Length; step++)
+            {
+                for (var remain = 3; remain >= 1; remain--)
+                {
+                    page.SetCalibrationState(
+                        true,
+                        null,
+                        $"{steps[step].Title}：{steps[step].Detail} — {remain} 秒");
+                    await Task.Delay(1000);
+                }
+
+                var sample = SampleRelativeQuaternions(TimeSpan.FromMilliseconds(350));
+                if (sample is null)
+                {
+                    page.SetCalibrationState(
+                        false,
+                        "校准失败：没有收到手背 IMU（通道 0）的数据。确认手套在线后重试。",
+                        null);
+                    return;
+                }
+
+                captured.Add(sample);
+            }
+
+            // 哪些手指两步都有数据，就校准哪些；其余标记为不参与
+            var validFingers = new bool[5];
+            for (var finger = 0; finger < 5; finger++)
+            {
+                validFingers[finger] = captured[0][finger] is not null
+                                       && captured[1][finger] is not null;
+            }
+
+            if (!validFingers.Any(flag => flag))
+            {
+                page.SetCalibrationState(
+                    false,
+                    "校准失败：只收到手背 IMU，没有任何手指通道的数据。检查 IMU 通道配置后重试。",
+                    null);
+                return;
+            }
+
+            var side = ResolveImuHandSide();
+            var calibration = new ImuHandCalibration { Side = side, CalibratedUtc = DateTime.UtcNow };
+            var weak = new List<string>();
+
+            for (var finger = 0; finger < 5; finger++)
+            {
+                if (!validFingers[finger])
+                {
+                    calibration.Fingers.Add(new ImuFingerCalibration { Valid = false });
+                    continue;
+                }
+
+                var reference = captured[0][finger]!.Value;
+                // 伸直姿态就是 0 点，握拳姿态是 1 点
+                var fist = MultiplyQuat(ConjugateQuat(reference), captured[1][finger]!.Value);
+
+                var openDeg = 0.0;
+                var fistDeg = CurlDegreesFromRelative(fist);
+
+                // 伸直→握拳至少要拉开 20°（方向不限），否则说明这一步没采到有效动作
+                if (Math.Abs(fistDeg - openDeg) < 20.0)
+                {
+                    weak.Add($"{ImuFingerNames[finger]}（{openDeg:F0}°→{fistDeg:F0}°）");
+                    fistDeg = openDeg + 60.0;
+                }
+
+                calibration.Fingers.Add(new ImuFingerCalibration
+                {
+                    Valid = true,
+                    RefW = reference.W,
+                    RefX = reference.X,
+                    RefY = reference.Y,
+                    RefZ = reference.Z,
+                    OpenDeg = openDeg,
+                    FistDeg = fistDeg,
+                });
+            }
+
+            ImuCalibrationStore.Save(calibration);
+            _imuCalibration = calibration;
+            _imuCalibrationLoaded = true;
+            UpdateImuCalibrationSummary();
+
+            var valid = calibration.Fingers.Where(f => f.Valid).ToList();
+            var summary = $"已校准（{(side == "left" ? "左手" : "右手")}，{valid.Count} 根手指："
+                          + $"{DescribeValidFingers(calibration)}）"
+                          + $" {calibration.CalibratedUtc.ToLocalTime():MM-dd HH:mm}："
+                          + $"张开 {valid.Average(f => f.OpenDeg):F0}° / "
+                          + $"握拳 {valid.Average(f => f.FistDeg):F0}°。";
+
+            if (valid.Count < 5)
+            {
+                summary += " 其余手指没有数据，继续用自动基线。";
+            }
+
+            if (weak.Count > 0)
+            {
+                summary += $" 幅度偏小的手指：{string.Join("、", weak)}（已按 60° 兜底）。";
+            }
+
+            page.SetCalibrationState(false, summary, null);
+        }
+        finally
+        {
+            _imuCalibrationRunning = false;
+        }
+    }
+
+    /// <summary>
+    /// 采一小段数据并算出每根手指相对手背的四元数（平均值）。
+    /// 返回长度 5 的数组，没有数据的手指是 null；连手背都没有则返回 null。
+    /// </summary>
+    private Quaternion?[]? SampleRelativeQuaternions(TimeSpan window)
+    {
+        var handW = 0.0;
+        var handX = 0.0;
+        var handY = 0.0;
+        var handZ = 0.0;
+        var fingerW = new double[5];
+        var fingerX = new double[5];
+        var fingerY = new double[5];
+        var fingerZ = new double[5];
+        var handSamples = 0;
+        var fingerSamples = new int[5];
+
+        var deadline = DateTime.UtcNow + window;
+        while (DateTime.UtcNow < deadline)
+        {
+            double w0, x0, y0, z0;
+            bool seen0;
+            var fw = new double[5];
+            var fx = new double[5];
+            var fy = new double[5];
+            var fz = new double[5];
+            var fseen = new bool[5];
+
+            lock (_quatLock)
+            {
+                w0 = _quatW[0];
+                x0 = _quatX[0];
+                y0 = _quatY[0];
+                z0 = _quatZ[0];
+                seen0 = _quatSeen[0];
+                for (var finger = 0; finger < 5; finger++)
+                {
+                    fw[finger] = _quatW[finger + 1];
+                    fx[finger] = _quatX[finger + 1];
+                    fy[finger] = _quatY[finger + 1];
+                    fz[finger] = _quatZ[finger + 1];
+                    fseen[finger] = _quatSeen[finger + 1];
+                }
+            }
+
+            if (seen0 && w0 * w0 + x0 * x0 + y0 * y0 + z0 * z0 > 1e-9)
+            {
+                // 半球对齐，避免 w 符号相反的点相互抵消
+                var sign = handW * w0 + handX * x0 + handY * y0 + handZ * z0 < 0 ? -1.0 : 1.0;
+                handW += sign * w0;
+                handX += sign * x0;
+                handY += sign * y0;
+                handZ += sign * z0;
+                handSamples++;
+            }
+
+            for (var finger = 0; finger < 5; finger++)
+            {
+                if (!fseen[finger] || fw[finger] * fw[finger] + fx[finger] * fx[finger]
+                    + fy[finger] * fy[finger] + fz[finger] * fz[finger] <= 1e-9)
+                {
+                    continue;
+                }
+
+                var sign = fingerW[finger] * fw[finger] + fingerX[finger] * fx[finger]
+                           + fingerY[finger] * fy[finger] + fingerZ[finger] * fz[finger] < 0 ? -1.0 : 1.0;
+                fingerW[finger] += sign * fw[finger];
+                fingerX[finger] += sign * fx[finger];
+                fingerY[finger] += sign * fy[finger];
+                fingerZ[finger] += sign * fz[finger];
+                fingerSamples[finger]++;
+            }
+
+            Thread.Sleep(20);
+        }
+
+        if (handSamples == 0)
+        {
+            return null;
+        }
+
+        var hand = new Quaternion(handW, handX, handY, handZ);
+        hand.Normalize();
+
+        var result = new Quaternion?[5];
+        for (var finger = 0; finger < 5; finger++)
+        {
+            if (fingerSamples[finger] == 0)
+            {
+                continue;
+            }
+
+            var q = new Quaternion(fingerW[finger], fingerX[finger], fingerY[finger], fingerZ[finger]);
+            q.Normalize();
+            var relative = MultiplyQuat(hand, ConjugateQuat(q));
+            relative.Normalize();
+            result[finger] = relative;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 相对参考姿态的 curl（度）。带符号，不做绝对值 ——
+    /// 手指往哪边弯取决于 IMU 的安装方向，正负不能预设，交给"张开/握拳"两点去定。
+    /// </summary>
+    private static double CurlDegreesFromRelative(Quaternion relative) => PitchDegrees(relative);
+
+    /// <summary>有校准数据时，把实测相对姿态换算成 0..1 的弯曲量。</summary>
+    private bool TryGetCalibratedCurl(int finger, Quaternion relative, out double curl)
+    {
+        curl = 0.0;
+
+        var calibration = _imuCalibration;
+        if (calibration is null || finger < 0 || finger >= calibration.Fingers.Count)
+        {
+            return false;
+        }
+
+        var entry = calibration.Fingers[finger];
+        if (!entry.Valid)
+        {
+            return false;
+        }
+
+        var reference = new Quaternion(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+        reference.Normalize();
+
+        var relativeToReference = MultiplyQuat(ConjugateQuat(reference), relative);
+        var degrees = CurlDegreesFromRelative(relativeToReference);
+
+        // 张开、握拳两点的符号可能是反的（取决于 IMU 安装方向），
+        // 所以直接用两点连线做映射，不假设谁大谁小：
+        //   degrees == OpenDeg → 0（张开）
+        //   degrees == FistDeg → 1（握拳）
+        var span = entry.FistDeg - entry.OpenDeg;
+        if (Math.Abs(span) < 10.0)
+        {
+            return false;
+        }
+
+        curl = Math.Clamp((degrees - entry.OpenDeg) / span, 0.0, 1.0);
+        return true;
+    }
+}
