@@ -222,8 +222,8 @@ public sealed class UiConfig
     public bool ShowAdvanced { get; set; }
     public string ThemeMode { get; set; } = UiThemeCatalog.Light;
 
-    // OpenFinger.Control 启动时自动运行 OpenFingerKit（openfinger_controller_bridge）.
-    // 单独做成开关，避免"只有从 GUI 启动 SteamVR 才会把桥接带起来"。
+    // OpenFinger.Control 启动时自动运行 OpenFingerKit（openfinger_controller_bridge）。
+    // 默认关闭：bridge 由状态页手动启停，或者由这个开关在 GUI 启动时带起来。
     public bool AutoStartOpenFingerKit { get; set; }
 
     public TrayConfig Tray { get; set; } = new();

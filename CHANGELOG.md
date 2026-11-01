@@ -49,6 +49,13 @@ GUI：
 - 校准和算法文档同步更新（`docs/gesture-algorithm.md`）。
 - 清理绑定旧版本号的一次性脚本（`tools/` 下 6 个），并把 `docs/protocol.md` 的示例版本改为当前版本。
 
+OpenFingerKit / 启动流程：
+
+- 「启动 SteamVR」按钮改为只启动 SteamVR，不再顺带拉起 OpenFingerKit、也不再强制写
+  `forward_controller_inputs`。OpenFingerKit 只能从状态页手动启停，或由设置页的
+  「OpenFinger 启动时自动运行」开关在 GUI 启动时带起（默认关闭）。
+- `forward_controller_inputs` 改为在「启动 OpenFingerKit」时打开，和 bridge 的生命周期绑定。
+
 ## 0.3.1
 
 固件健壮性与配置一致性修复。

@@ -46,7 +46,7 @@ public partial class App : Application
 
 		if (config.Ui.AutoStartOpenFingerKit)
 		{
-			// 开关打开时由 Control 自己把桥接带起来，不需要先点“启动 SteamVR”。
+			// 开关打开时由 Control 自己把桥接带起来；“启动 SteamVR”按钮只负责启动 SteamVR。
 			// StartBridgeAsync 内部已经处理了异常与状态提示。
 			_ = window.StartBridgeAsync();
 		}

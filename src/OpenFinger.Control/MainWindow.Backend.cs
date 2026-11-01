@@ -533,26 +533,15 @@ public partial class MainWindow
     {
         try
         {
-            var notes = new List<string>();
-            if (EnsureBridgeRunning(out var bridgeMessage) && !string.IsNullOrWhiteSpace(bridgeMessage))
-            {
-                notes.Add(bridgeMessage);
-            }
-
-            if (!TrySetSteamVrForwardControllerInputs(true, out var forwardMessage))
-            {
-                SetPinnedStatusLine(forwardMessage);
-                return;
-            }
-
-            notes.Add(forwardMessage);
+            // 这个按钮只负责启动 SteamVR。
+            // OpenFingerKit（controller bridge）是独立组件，由状态页手动启停；
+            // 需要随 GUI 自动启动时，用设置页的开关单独控制。
             Process.Start(new ProcessStartInfo
             {
                 FileName = "steam://run/250820",
                 UseShellExecute = true
             });
-            notes.Add("已请求启动 SteamVR。");
-            SetPinnedStatusLine(string.Join(" ", notes), 5);
+            SetPinnedStatusLine("已请求启动 SteamVR。", 5);
             await Task.Delay(1200);
             UpdateProcessStatus();
             RefreshUiFromState();
@@ -676,13 +665,22 @@ public partial class MainWindow
     {
         try
         {
+            // 手动启动 OpenFingerKit 才打开控制器按键转发，和"启动 SteamVR"彻底解耦。
+            var notes = new List<string>();
+            if (TrySetSteamVrForwardControllerInputs(true, out var forwardMessage)
+                && !string.IsNullOrWhiteSpace(forwardMessage))
+            {
+                notes.Add(forwardMessage);
+            }
+
             if (!EnsureBridgeRunning(out var message))
             {
                 SetPinnedStatusLine(message);
                 return;
             }
 
-            SetPinnedStatusLine(string.IsNullOrWhiteSpace(message) ? "bridge 已在运行。" : message, 4);
+            notes.Add(string.IsNullOrWhiteSpace(message) ? "bridge 已在运行。" : message);
+            SetPinnedStatusLine(string.Join(" ", notes), 4);
             await Task.Delay(400);
             UpdateProcessStatus();
             RefreshUiFromState();
