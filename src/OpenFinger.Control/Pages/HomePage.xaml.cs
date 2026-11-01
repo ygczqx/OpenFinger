@@ -93,7 +93,7 @@ public partial class HomePage : UserControl
 
     private void OnOpenSteamVrClick(object sender, RoutedEventArgs e)
     {
-        GetOwnerWindow()?.NavigateToDiagnostics();
+        GetOwnerWindow()?.NavigateToStatus();
     }
 
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e)
@@ -140,7 +140,7 @@ public partial class HomePage : UserControl
                 _ = owner.StartSteamVrAsync();
                 break;
             case "driver":
-                owner.NavigateToDiagnostics();
+                owner.NavigateToStatus();
                 break;
             case "diagnostics":
                 owner.NavigateToStatus();

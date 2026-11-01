@@ -77,14 +77,22 @@ public static class UiPageCatalog
         new FirmwareModeOption { Value = Firmware, Label = "固件" },
         new FirmwareModeOption { Value = Calibration, Label = "校准" },
         new FirmwareModeOption { Value = Gestures, Label = "手势" },
-        new FirmwareModeOption { Value = SteamVr, Label = "SteamVR" },
         new FirmwareModeOption { Value = Settings, Label = "设置" },
         new FirmwareModeOption { Value = About, Label = "关于" }
     };
 
-    public static string NormalizePage(string? value) => Options.Any(item => string.Equals(item.Value, value, StringComparison.OrdinalIgnoreCase))
-        ? Options.First(item => string.Equals(item.Value, value, StringComparison.OrdinalIgnoreCase)).Value
-        : Home;
+    public static string NormalizePage(string? value)
+    {
+        // SteamVR 页已并入状态页：旧配置里的 "steamvr" 直接落到状态页。
+        if (string.Equals(value, SteamVr, StringComparison.OrdinalIgnoreCase))
+        {
+            return Status;
+        }
+
+        return Options.Any(item => string.Equals(item.Value, value, StringComparison.OrdinalIgnoreCase))
+            ? Options.First(item => string.Equals(item.Value, value, StringComparison.OrdinalIgnoreCase)).Value
+            : Home;
+    }
 
     public static string GetLabel(string? value) => Options.First(item => item.Value == NormalizePage(value)).Label;
 }

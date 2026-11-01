@@ -1186,7 +1186,7 @@ public partial class MainWindow
         _configStore.Save(_config);
         FirmwarePageView.SetAdvancedMode(enabled);
         StatusPageView.SetAdvancedMode(enabled);
-        DiagnosticsPageView.SetAdvancedMode(enabled);
+        StatusPageView.SetAdvancedMode(enabled);
         RefreshUiFromState();
     }
 
@@ -1629,7 +1629,7 @@ public partial class MainWindow
                 || DevicesPageView.Visibility == Visibility.Visible
                 || FirmwarePageView.Visibility == Visibility.Visible
                 || StatusPageView.Visibility == Visibility.Visible
-                || DiagnosticsPageView.Visibility == Visibility.Visible;
+                || StatusPageView.Visibility == Visibility.Visible;
             var reachabilityCandidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var probe in portProbeResults)
             {
@@ -3619,11 +3619,6 @@ public partial class MainWindow
             StatusPageView.UpdateStatus(BuildDiagnosticsDashboardState(leftDevice, rightDevice));
         }
 
-        if (allowVisiblePageUpdates && DiagnosticsPageView.Visibility == Visibility.Visible)
-        {
-            DiagnosticsPageView.UpdateDiagnostics(BuildDiagnosticsDashboardState(leftDevice, rightDevice));
-        }
-
         if (allowVisiblePageUpdates && SettingsPageView.Visibility == Visibility.Visible)
         {
             SettingsPageView.UpdateSettings(BuildSettingsDashboardState());
@@ -5117,7 +5112,7 @@ public partial class MainWindow
             : string.Empty;
         _vm.LastSeenRuntime = $"最近 UDP: {sourceIp}  mask={mask}{joystickText}  {packetUtc.ToLocalTime():HH:mm:ss}";
         if (!_suspendRawLogUiUpdates
-            && DiagnosticsPageView.Visibility == Visibility.Visible
+            && StatusPageView.Visibility == Visibility.Visible
             && (packetUtc - _lastRawLogUiUpdateUtc) >= RawLogUiUpdateInterval)
         {
             _lastRawLogUiUpdateUtc = packetUtc;
@@ -5142,7 +5137,7 @@ public partial class MainWindow
         var refreshWindow = DevicesPageView.Visibility == Visibility.Visible
             || FirmwarePageView.Visibility == Visibility.Visible
             || StatusPageView.Visibility == Visibility.Visible
-            || DiagnosticsPageView.Visibility == Visibility.Visible
+            || StatusPageView.Visibility == Visibility.Visible
             ? VisiblePageRefreshWhileRuntimeActive
             : FullDeviceRefreshWhileRuntimeActive;
 

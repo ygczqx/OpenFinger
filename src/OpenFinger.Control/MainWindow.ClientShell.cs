@@ -242,7 +242,8 @@ public partial class MainWindow
                 NavigateToGestures();
                 break;
             case UiPageCatalog.SteamVr:
-                NavigateToDiagnostics();
+                // SteamVR 页已并入状态页，旧配置里的 steamvr 落到状态页。
+                NavigateToStatus();
                 break;
             case UiPageCatalog.Settings:
                 NavigateToSettings();
@@ -294,11 +295,6 @@ public partial class MainWindow
         if (ReferenceEquals(activePage, GesturePageView))
         {
             return UiPageCatalog.Gestures;
-        }
-
-        if (ReferenceEquals(activePage, DiagnosticsPageView))
-        {
-            return UiPageCatalog.SteamVr;
         }
 
         if (ReferenceEquals(activePage, SettingsPageView))
@@ -470,7 +466,8 @@ public partial class MainWindow
                 NavigateToGestures();
                 break;
             case UiPageCatalog.SteamVr:
-                NavigateToDiagnostics();
+                // SteamVR 页已并入状态页。
+                NavigateToStatus();
                 break;
             case UiPageCatalog.Settings:
                 NavigateToSettings();

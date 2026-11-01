@@ -14,7 +14,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <controls:PageHeader x:Name="StatusHeader" Title="当前状态为：手柄" Description="这里只看当前状态。高级模式会影响刷写页和 SteamVR 页里的详细内容。" Margin="0" />
+                <controls:PageHeader x:Name="StatusHeader" Title="当前状态为：手柄" Description="这里看当前状态、OpenFingerKit、SteamVR 驱动和控制器预设。" Margin="0" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- 手部角色模式：手柄 = 角色归真实控制器（按键/摇杆原生可用）
                          手套 = 角色归 OpenFinger 虚拟手（手指驱动）。切换后需要重启 SteamVR 生效。 -->
@@ -56,12 +56,12 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="16" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="1.35*" />
                     <ColumnDefinition Width="16" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border x:Name="KitStatusBorder" Grid.Column="0" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="KitStatusBorder" Grid.Column="0" Style="{StaticResource CardBorderStyle}" VerticalAlignment="Top">
                     <StackPanel>
                         <TextBlock Text="OpenFingerKit" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
                         <TextBlock x:Name="KitStatusText" Text="等待检测" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushText}" />
@@ -76,15 +76,39 @@
                     </StackPanel>
                 </Border>
 
-                <Border x:Name="SteamVrStatusBorder" Grid.Column="2" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="SteamVrStatusBorder" Grid.Column="2" Style="{StaticResource CardBorderStyle}" VerticalAlignment="Top">
                     <StackPanel>
                         <TextBlock Text="SteamVR" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
                         <TextBlock x:Name="SteamVrStatusText" Text="等待检测" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushText}" />
                         <TextBlock x:Name="SteamVrDetailText" Margin="0,10,0,0" Foreground="{DynamicResource BrushSubText}" TextWrapping="Wrap" />
+
+                        <!-- 驱动状态：和 OpenFingerKit 卡片同样的结构（状态 + 说明 + 按钮），嵌在 SteamVR 卡片里 -->
+                        <Border x:Name="DriverStatusBorder"
+                                Style="{StaticResource CardBorderStyle}"
+                                Margin="0,16,0,0">
+                            <StackPanel>
+                                <TextBlock Text="SteamVR 驱动" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10" />
+                                <TextBlock x:Name="DriverStatusText" Text="等待检测" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="DriverDetailText" Margin="0,8,0,0" Foreground="{DynamicResource BrushSubText}" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Button x:Name="UpdateDriverButton"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Padding="14,6"
+                                            Content="安装驱动"
+                                            Click="OnUpdateDriverClick" />
+                                    <Button x:Name="RemoveDriverButton"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Padding="14,6"
+                                            Margin="10,0,0,0"
+                                            Content="移除驱动"
+                                            Click="OnRemoveDriverClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </Border>
 
-                <Border x:Name="DeviceCommStatusBorder" Grid.Column="4" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="DeviceCommStatusBorder" Grid.Column="4" Style="{StaticResource CardBorderStyle}" VerticalAlignment="Top">
                     <StackPanel>
                         <TextBlock Text="设备通讯" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
                         <TextBlock x:Name="DeviceCommStatusText" Text="等待检测" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushText}" />
@@ -92,6 +116,44 @@
                     </StackPanel>
                 </Border>
             </Grid>
+
+            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,24">
+                <StackPanel>
+                    <TextBlock Text="控制器设置" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
+                    <TextBlock Text="预设会改变虚拟控制器对外报告的 SteamVR 控制器类型，不只是外观：SteamVR 和 VRChat 都按这个类型匹配默认绑定。选 Valve Index / Knuckles 时 VRChat 才能拿到骨架绑定（avatar 手指会跟着弯）；PICO / Vive Tracker 这类预设没有骨架绑定，SteamVR Home 里手指能弯，但 VRChat 里不会。修改后需要重启 SteamVR。"
+                               Foreground="{DynamicResource BrushSubText}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,16" />
+
+                    <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="12" Background="{DynamicResource BrushPanelAlt}" Padding="16,14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="170" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,18,0">
+                                <TextBlock Text="控制器预设" Style="{StaticResource InputLabelStyle}" />
+                                <ComboBox x:Name="ControllerStyleComboBox"
+                                          Style="{StaticResource SelectInputStyle}"
+                                          Margin="0,8,0,0"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectionChanged="OnControllerStylePresetChanged" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock x:Name="ControllerStyleLabelTextBlock"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="ControllerStylePreviewTextBlock"
+                                           Margin="0,8,0,0"
+                                           Foreground="{DynamicResource BrushSubText}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
 
             <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,24">
                 <StackPanel>
@@ -107,14 +169,41 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource CardBorderStyle}">
-                <StackPanel>
-                    <TextBlock Text="说明" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
-                    <TextBlock Text="如果需要安装驱动、更新驱动或移除驱动，请切到左侧的 SteamVR 页面。"
-                               Foreground="{DynamicResource BrushSubText}"
-                               TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
+            <StackPanel x:Name="AdvancedPanel" Visibility="Collapsed">
+                <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
+                    <StackPanel>
+                        <TextBlock Text="刷写与运行摘要" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
+                        <TextBox x:Name="FriendlyLogTextBox"
+                                 Background="{DynamicResource BrushInputReadonly}"
+                                 BorderBrush="{DynamicResource BrushBorder}"
+                                 BorderThickness="1"
+                                 Foreground="{DynamicResource BrushText}"
+                                 IsReadOnly="True"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="140"
+                                 VerticalScrollBarVisibility="Auto"
+                                 FontSize="12.5" />
+                    </StackPanel>
+                </Border>
+
+                <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="10" Background="{DynamicResource BrushCodeBg}" Padding="16,14">
+                    <StackPanel>
+                        <TextBlock Text="原始日志" Foreground="White" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12" />
+                        <TextBox x:Name="RawLogTextBox"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Foreground="{DynamicResource BrushCodeText}"
+                                 IsReadOnly="True"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 MinHeight="260"
+                                 FontFamily="Consolas"
+                                 FontSize="12.5" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

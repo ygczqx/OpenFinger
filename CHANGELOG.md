@@ -56,6 +56,14 @@ OpenFingerKit / 启动流程：
   「OpenFinger 启动时自动运行」开关在 GUI 启动时带起（默认关闭）。
 - `forward_controller_inputs` 改为在「启动 OpenFingerKit」时打开，和 bridge 的生命周期绑定。
 
+界面：
+
+- 原「SteamVR」页并入「状态」页，左侧导航不再有单独的 SteamVR 入口
+  （旧配置里的 `steamvr` 页面会自动落到状态页）。
+- 驱动状态+操作改为和 OpenFingerKit 卡片同构的结构（标题 / 大号状态 / 说明 / 按钮），
+  嵌在状态页的 SteamVR 卡片内。
+- 状态页同时接管控制器预设和高级模式下的运行摘要、原始日志。
+
 ## 0.3.1
 
 固件健壮性与配置一致性修复。

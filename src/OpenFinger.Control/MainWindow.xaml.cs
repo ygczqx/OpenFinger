@@ -65,11 +65,6 @@ public partial class MainWindow : Window
         NavigateToGestures();
     }
 
-    private void OnDiagnosticsTabClick(object sender, RoutedEventArgs e)
-    {
-        NavigateToDiagnostics();
-    }
-
     private void OnSettingsTabClick(object sender, RoutedEventArgs e)
     {
         NavigateToSettings();
@@ -115,11 +110,6 @@ public partial class MainWindow : Window
         ShowPage(StatusPageView, StatusTabButton);
     }
 
-    public void NavigateToDiagnostics()
-    {
-        ShowPage(DiagnosticsPageView, DiagnosticsTabButton);
-    }
-
     public void NavigateToSettings()
     {
         ShowPage(SettingsPageView, SettingsTabButton);
@@ -140,7 +130,6 @@ public partial class MainWindow : Window
         PreviewPageView.Visibility = Visibility.Collapsed;
         GesturePageView.Visibility = Visibility.Collapsed;
         StatusPageView.Visibility = Visibility.Collapsed;
-        DiagnosticsPageView.Visibility = Visibility.Collapsed;
         SettingsPageView.Visibility = Visibility.Collapsed;
         AboutPageView.Visibility = Visibility.Collapsed;
 
@@ -160,7 +149,6 @@ public partial class MainWindow : Window
         PreviewTabButton.Style = (Style)FindResource("NavButtonStyle");
         GestureTabButton.Style = (Style)FindResource("NavButtonStyle");
         StatusTabButton.Style = (Style)FindResource("NavButtonStyle");
-        DiagnosticsTabButton.Style = (Style)FindResource("NavButtonStyle");
         SettingsTabButton.Style = (Style)FindResource("NavButtonStyle");
         AboutTabButton.Style = (Style)FindResource("NavButtonStyle");
         activeButton.Style = (Style)FindResource("NavButtonActiveStyle");
