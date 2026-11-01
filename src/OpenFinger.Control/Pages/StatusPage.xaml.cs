@@ -15,7 +15,6 @@ public partial class StatusPage : UserControl
     {
         ApplyCard(KitStatusBorder, KitStatusText, KitDetailText, state.OpenFingerKit, state.OpenFingerKitDetail);
         ApplyCard(SteamVrStatusBorder, SteamVrStatusText, SteamVrDetailText, state.SteamVr, state.SteamVrDetail);
-        ApplyCard(DriverStatusBorder, DriverStatusText, DriverDetailText, state.Driver, state.DriverDetail);
         ApplyCard(DeviceCommStatusBorder, DeviceCommStatusText, DeviceCommDetailText, state.DeviceComm, state.DeviceCommDetail);
 
         // OpenFingerKit 的独立开关：文案跟随实际进程状态，和 SteamVR 的启动流程无关。
@@ -24,7 +23,6 @@ public partial class StatusPage : UserControl
             : "启动 OpenFingerKit";
 
         UpdateDriverButton.Content = state.DriverActionLabel;
-        RemoveDriverButton.IsEnabled = state.DriverInstalled;
         FriendlyLogTextBox.Text = state.FriendlyLog;
         RawLogTextBox.Text = state.RawLog;
         UpdateControllerStyleEditors(state.ControllerStyle);
@@ -139,15 +137,6 @@ public partial class StatusPage : UserControl
         if (owner is not null)
         {
             await owner.UpdateSteamVrDriverAsync();
-        }
-    }
-
-    private async void OnRemoveDriverClick(object sender, RoutedEventArgs e)
-    {
-        var owner = GetOwnerWindow();
-        if (owner is not null)
-        {
-            await owner.RemoveSteamVrDriverAsync();
         }
     }
 
