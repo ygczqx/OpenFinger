@@ -3000,7 +3000,7 @@ public partial class MainWindow
 
         ApplyImuDeadzone();
         SmoothImuOutputs();
-        ImuPageView?.UpdateImuOutputs(_imuCurl, _imuSplay, _imuStillSeconds);
+        // IMU 页的 3D 预览与输出摘要已移除，这里不再推送
     }
 
     /// <summary>接近伸直/并拢时数值会抖，加一个小死区。</summary>
@@ -3163,7 +3163,6 @@ public partial class MainWindow
     private readonly Dictionary<string, int> _lastChipTempById = new(StringComparer.OrdinalIgnoreCase);
     // 全局最后一次温度（任何路径收到都记录），用于兜底：Wi-Fi 在线但某条快照路径没带温度
     private int _lastChipTempOverall = int.MinValue;
-    private DateTime _lastTempDebugUtc = DateTime.MinValue;
     private DateTime _lastChipTempUtc = DateTime.MinValue;
 
     private async Task SendProvisionAsync(string wifiPassword)
@@ -6572,30 +6571,6 @@ public partial class MainWindow
         foreach (var device in devices)
         {
             var heartbeat = GetRecentHeartbeatStatus(device.Mac, device.DisplayName, device.StaIp, nowUtc);
-
-            // 临时调试：把温度链路写到文件，方便定位
-            try
-            {
-                var logPath = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "OpenFinger", "temp-debug.log");
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(logPath)!);
-                if ((nowUtc - _lastTempDebugUtc).TotalSeconds >= 3)
-                {
-                    _lastTempDebugUtc = nowUtc;
-                    System.IO.File.AppendAllText(logPath,
-                        $"{nowUtc:HH:mm:ss} name={device.DisplayName} mac={device.Mac} ip={device.StaIp} " +
-                        $"heartbeat={(heartbeat is null ? "null" : "ok")} " +
-                        $"hbTemp={heartbeat?.ChipTempC} hbIp={heartbeat?.StaIp} " +
-                        $"devTemp={device.ChipTempC} online={device.Online} wifiConn={device.WifiConnected} " +
-                        $"rawLen={UdpRuntimeMonitor.LastHeartbeatRaw.Length} " +
-                        $"hasKey={UdpRuntimeMonitor.LastHeartbeatRaw.Contains("chip_temp_c")} " +
-                        $"rawTail={(UdpRuntimeMonitor.LastHeartbeatRaw.Length > 150 ? UdpRuntimeMonitor.LastHeartbeatRaw[^150..] : UdpRuntimeMonitor.LastHeartbeatRaw)}{Environment.NewLine}");
-                }
-            }
-            catch
-            {
-            }
 
             if (heartbeat is null)
             {

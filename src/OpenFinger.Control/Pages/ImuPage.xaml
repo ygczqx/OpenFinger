@@ -15,7 +15,7 @@
 
             <Border Style="{StaticResource CardBorderStyle}" Padding="24">
                 <StackPanel>
-                    <Grid Margin="0,0,0,10">
+                    <Grid Margin="0,0,0,14">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -29,96 +29,64 @@
                                    VerticalAlignment="Center" />
                     </Grid>
 
-                    <Grid>
+                    <Grid Margin="0,0,0,12">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="28" />
+                            <ColumnDefinition Width="86" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                        <!-- 3D 手部骨架 + 6 个 IMU 标记 -->
-                        <StackPanel Grid.Column="0">
-                            <Viewport3D x:Name="HandViewport" Width="320" Height="320" ClipToBounds="True" />
-                            <TextBlock x:Name="CurlSummaryText"
-                                       Text="弯曲 / 张开：-"
-                                       Foreground="{DynamicResource BrushSubText}"
-                                       FontSize="12"
-                                       TextAlignment="Center"
-                                       TextWrapping="Wrap"
-                                       Width="320"
-                                       Margin="0,6,0,0" />
-                            <TextBlock x:Name="OutputSummaryText"
-                                       Text="输出：等待 IMU 数据"
-                                       Foreground="{DynamicResource BrushSubText}"
-                                       FontSize="11.5"
-                                       TextAlignment="Center"
-                                       TextWrapping="Wrap"
-                                       Width="320"
-                                       Margin="0,2,0,0" />
-                        </StackPanel>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="位置" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Roll" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Text="Pitch" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="0" Grid.Column="3" Text="Yaw" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
 
-                        <!-- 数值 -->
-                        <StackPanel Grid.Column="2" VerticalAlignment="Top">
-                            <Grid Margin="0,0,0,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="86" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="手背" Style="{StaticResource InputLabelStyle}" />
+                        <TextBlock x:Name="HandRollText" Grid.Row="1" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="HandPitchText" Grid.Row="1" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="HandYawText" Grid.Row="1" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
 
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="位置" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
-                                <TextBlock Grid.Row="0" Grid.Column="1" Text="Roll" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
-                                <TextBlock Grid.Row="0" Grid.Column="2" Text="Pitch" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
-                                <TextBlock Grid.Row="0" Grid.Column="3" Text="Yaw" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="拇指" Style="{StaticResource InputLabelStyle}" />
+                        <TextBlock x:Name="ThumbRollText" Grid.Row="2" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="ThumbPitchText" Grid.Row="2" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="ThumbYawText" Grid.Row="2" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
 
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="手背" Style="{StaticResource InputLabelStyle}" />
-                                <TextBlock x:Name="HandRollText" Grid.Row="1" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="HandPitchText" Grid.Row="1" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="HandYawText" Grid.Row="1" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="食指" Style="{StaticResource InputLabelStyle}" />
+                        <TextBlock x:Name="IndexRollText" Grid.Row="3" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="IndexPitchText" Grid.Row="3" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="IndexYawText" Grid.Row="3" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
 
-                                <TextBlock Grid.Row="2" Grid.Column="0" Text="拇指" Style="{StaticResource InputLabelStyle}" />
-                                <TextBlock x:Name="ThumbRollText" Grid.Row="2" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="ThumbPitchText" Grid.Row="2" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="ThumbYawText" Grid.Row="2" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="中指" Style="{StaticResource InputLabelStyle}" />
+                        <TextBlock x:Name="MiddleRollText" Grid.Row="4" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="MiddlePitchText" Grid.Row="4" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="MiddleYawText" Grid.Row="4" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
 
-                                <TextBlock Grid.Row="3" Grid.Column="0" Text="食指" Style="{StaticResource InputLabelStyle}" />
-                                <TextBlock x:Name="IndexRollText" Grid.Row="3" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="IndexPitchText" Grid.Row="3" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="IndexYawText" Grid.Row="3" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="无名指" Style="{StaticResource InputLabelStyle}" />
+                        <TextBlock x:Name="RingRollText" Grid.Row="5" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="RingPitchText" Grid.Row="5" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="RingYawText" Grid.Row="5" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
 
-                                <TextBlock Grid.Row="4" Grid.Column="0" Text="中指" Style="{StaticResource InputLabelStyle}" />
-                                <TextBlock x:Name="MiddleRollText" Grid.Row="4" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="MiddlePitchText" Grid.Row="4" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="MiddleYawText" Grid.Row="4" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-
-                                <TextBlock Grid.Row="5" Grid.Column="0" Text="无名指" Style="{StaticResource InputLabelStyle}" />
-                                <TextBlock x:Name="RingRollText" Grid.Row="5" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="RingPitchText" Grid.Row="5" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="RingYawText" Grid.Row="5" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-
-                                <TextBlock Grid.Row="6" Grid.Column="0" Text="小指" Style="{StaticResource InputLabelStyle}" />
-                                <TextBlock x:Name="PinkyRollText" Grid.Row="6" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="PinkyPitchText" Grid.Row="6" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                                <TextBlock x:Name="PinkyYawText" Grid.Row="6" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                            </Grid>
-
-                            <TextBlock x:Name="QuatText"
-                                       Text="q = (1.0000, 0.0000, 0.0000, 0.0000)"
-                                       Foreground="{DynamicResource BrushSubText}"
-                                       FontSize="12.5"
-                                       TextWrapping="Wrap" />
-                        </StackPanel>
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="小指" Style="{StaticResource InputLabelStyle}" />
+                        <TextBlock x:Name="PinkyRollText" Grid.Row="6" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="PinkyPitchText" Grid.Row="6" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                        <TextBlock x:Name="PinkyYawText" Grid.Row="6" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
                     </Grid>
+
+                    <TextBlock x:Name="QuatText"
+                               Text="q = (1.0000, 0.0000, 0.0000, 0.0000)"
+                               Foreground="{DynamicResource BrushSubText}"
+                               FontSize="12.5"
+                               TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
 

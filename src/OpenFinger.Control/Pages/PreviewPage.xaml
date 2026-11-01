@@ -7,36 +7,7 @@
              mc:Ignorable="d">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="40,36,40,36" MaxWidth="1080">
-            <controls:PageHeader Title="预览" Description="按驱动当前的 Valve Index 参考骨架（31 骨，张开/握拳插值）实时渲染右手姿态。" />
-
-            <Border Style="{StaticResource CardBorderStyle}" Padding="24">
-                <StackPanel>
-                    <TextBlock Text="右手骨架"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource BrushSubText}"
-                               HorizontalAlignment="Center"
-                               Margin="0,0,0,10" />
-
-                    <Border x:Name="HandHost"
-                            Width="640"
-                            Height="440"
-                            HorizontalAlignment="Center"
-                            Background="Transparent"
-                            Cursor="SizeAll"
-                            MouseLeftButtonDown="OnHandMouseDown"
-                            MouseLeftButtonUp="OnHandMouseUp"
-                            MouseMove="OnHandMouseMove">
-                        <Viewport3D x:Name="HandViewport" />
-                    </Border>
-
-                    <TextBlock Text="拖拽可旋转查看；弯曲手指时 31 根骨骼按驱动的姿态表逐骨插值，与 SteamVR 里看到的骨架一致。"
-                               FontSize="12"
-                               Foreground="{DynamicResource BrushSubText}"
-                               HorizontalAlignment="Center"
-                               Margin="0,10,0,0" />
-                </StackPanel>
-            </Border>
+            <controls:PageHeader Title="预览" Description="此页内容已清空。" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>
