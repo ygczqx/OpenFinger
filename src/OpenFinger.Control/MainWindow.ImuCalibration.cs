@@ -70,12 +70,19 @@ public partial class MainWindow
 
         var valid = _imuCalibration.Fingers.Where(f => f.Valid).ToList();
         var sideName = _imuCalibration.Side == "left" ? "左手" : "右手";
-        ImuPageView.SetCalibrationState(
-            false,
-            $"已校准（{sideName}，{valid.Count} 根手指：{DescribeValidFingers(_imuCalibration)}）"
-            + $" {_imuCalibration.CalibratedUtc.ToLocalTime():MM-dd HH:mm}："
-            + $"张开 {valid.Average(f => f.OpenDeg):F0}° / 握拳 {valid.Average(f => f.FistDeg):F0}°。",
-            null);
+        var splayFingers = valid.Count(f => f.HasSplayAxis);
+        var legacy = valid.Count > 0 && valid.All(f => !f.HasBendAxis);
+        var message = $"已校准（{sideName}，{valid.Count} 根手指：{DescribeValidFingers(_imuCalibration)}）"
+                      + $" {_imuCalibration.CalibratedUtc.ToLocalTime():MM-dd HH:mm}："
+                      + $"张开 {valid.Average(f => f.OpenDeg):F0}° / 握拳 {valid.Average(f => f.FistDeg):F0}°"
+                      + (splayFingers > 0 ? $" / 张开轴 {splayFingers} 根" : " / 张开轴未校准")
+                      + "。";
+        if (legacy)
+        {
+            message += " 当前是旧版校准，重新校准一次才能用上弯曲轴。";
+        }
+
+        ImuPageView.SetCalibrationState(false, message, null);
     }
 
     private async Task RunImuCalibrationAsync()
@@ -98,6 +105,7 @@ public partial class MainWindow
             {
                 ("① 手指向前伸直", "五指并拢、手指向前伸直，手腕自然平放"),
                 ("② 握拳", "用力握拳到底，保持住"),
+                ("③ 五指张开", "五指尽量向两侧分开，手掌保持平"),
             };
 
             var captured = new List<Quaternion?[]>();
@@ -125,12 +133,13 @@ public partial class MainWindow
                 captured.Add(sample);
             }
 
-            // 哪些手指两步都有数据，就校准哪些；其余标记为不参与
+            // 三个姿态都有数据的手指才校准；其余标记为不参与
             var validFingers = new bool[5];
             for (var finger = 0; finger < 5; finger++)
             {
                 validFingers[finger] = captured[0][finger] is not null
-                                       && captured[1][finger] is not null;
+                                       && captured[1][finger] is not null
+                                       && captured[2][finger] is not null;
             }
 
             if (!validFingers.Any(flag => flag))
@@ -155,8 +164,9 @@ public partial class MainWindow
                 }
 
                 var reference = captured[0][finger]!.Value;
-                // 伸直姿态就是 0 点，握拳姿态是 1 点
+                // 伸直姿态就是 0 点，握拳姿态是 1 点，五指张开姿态对应 splay 1
                 var fist = MultiplyQuat(ConjugateQuat(reference), captured[1][finger]!.Value);
+                var spread = MultiplyQuat(ConjugateQuat(reference), captured[2][finger]!.Value);
 
                 // 参考 SlimeVR：把「张开→握拳」这次旋转的轴当作该手指的弯曲轴，
                 // 以后运行时只取绕这个轴的分量，安装角度怎么歪都不影响。
@@ -165,6 +175,17 @@ public partial class MainWindow
                 var fistDeg = bendAxis.Length > 1e-6
                     ? SignedAngleDegrees(fist, bendAxis)
                     : CurlDegreesFromRelative(fist);
+
+                // 张开轴同理；角度太小说明没张开，宁可不存（运行时退回旧算法）
+                var splayAxis = QuaternionAxis(spread);
+                var splayDeg = splayAxis.Length > 1e-6
+                    ? Math.Abs(SignedAngleDegrees(spread, splayAxis))
+                    : 0.0;
+                if (splayDeg < 8.0)
+                {
+                    splayAxis = new System.Windows.Media.Media3D.Vector3D(0, 0, 0);
+                    splayDeg = 0.0;
+                }
 
                 // 伸直→握拳至少要拉开 20°（方向不限），否则说明这一步没采到有效动作
                 if (Math.Abs(fistDeg - openDeg) < 20.0)
@@ -183,6 +204,10 @@ public partial class MainWindow
                     AxisX = bendAxis.X,
                     AxisY = bendAxis.Y,
                     AxisZ = bendAxis.Z,
+                    SplayAxisX = splayAxis.X,
+                    SplayAxisY = splayAxis.Y,
+                    SplayAxisZ = splayAxis.Z,
+                    SplayDeg = splayDeg,
                     OpenDeg = openDeg,
                     FistDeg = fistDeg,
                 });

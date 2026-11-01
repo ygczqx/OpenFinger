@@ -27,6 +27,20 @@ public sealed class ImuFingerCalibration
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasBendAxis => (AxisX * AxisX) + (AxisY * AxisY) + (AxisZ * AxisZ) > 1e-6;
 
+    /// <summary>
+    /// 五指张开方向的旋转轴（参考坐标系），用来把张开量投影成 splay。
+    /// 全 0 表示没做过"五指张开"这一步，运行时退回旧的欧拉 yaw 算法。
+    /// </summary>
+    public double SplayAxisX { get; set; }
+    public double SplayAxisY { get; set; }
+    public double SplayAxisZ { get; set; }
+
+    /// <summary>校准"五指张开"姿态时相对并拢姿态的角度（度），用于把 splay 归一化到 0..1。</summary>
+    public double SplayDeg { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasSplayAxis => (SplayAxisX * SplayAxisX) + (SplayAxisY * SplayAxisY) + (SplayAxisZ * SplayAxisZ) > 1e-6;
+
     /// <summary>张开时相对参考姿态的 curl（度）。</summary>
     public double OpenDeg { get; set; }
 
@@ -59,6 +73,10 @@ public sealed class ImuHandCalibration
             AxisX = f.AxisX,
             AxisY = f.AxisY,
             AxisZ = f.AxisZ,
+            SplayAxisX = f.SplayAxisX,
+            SplayAxisY = f.SplayAxisY,
+            SplayAxisZ = f.SplayAxisZ,
+            SplayDeg = f.SplayDeg,
             OpenDeg = f.OpenDeg,
             FistDeg = f.FistDeg,
         }).ToList(),

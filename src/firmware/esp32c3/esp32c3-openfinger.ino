@@ -1920,6 +1920,7 @@ struct ImuAxisState {
   float gbias[3] = {0.0f, 0.0f, 0.0f};
   uint32_t lastMs = 0;
   uint32_t failCount = 0;
+  uint16_t stillCount = 0;   // 连续静止采样数，用于运行时重标零偏（温漂）
 };
 
 static ImuAxisState g_imu[OPENFINGER_IMU_CHANNELS];
@@ -2198,9 +2199,30 @@ static void imuUpdateSlot(uint8_t slot) {
   const float gyroScale = (1.0f / 16.4f) * 0.017453292519943295f;
 
   const float axg = ax * accScale, ayg = ay * accScale, azg = az * accScale;
-  const float gxr = gx * gyroScale - s->gbias[0];
-  const float gyr_ = gy * gyroScale - s->gbias[1];
-  const float gzr = gz * gyroScale - s->gbias[2];
+  const float gx_raw = gx * gyroScale;
+  const float gy_raw = gy * gyroScale;
+  const float gz_raw = gz * gyroScale;
+
+  // 运行时零偏重标：连续静止（陀螺模长 < 0.05 rad/s ≈ 3°/s）约 2 秒后，
+  // 用当前读数缓慢更新 gbias，抵消温度变化带来的漂移。
+  const float gyroMag = sqrtf(gx_raw * gx_raw + gy_raw * gy_raw + gz_raw * gz_raw);
+  if (gyroMag < 0.05f) {
+    if (s->stillCount < 2000) {
+      s->stillCount++;
+    }
+  } else {
+    s->stillCount = 0;
+  }
+  if (s->stillCount >= 100) {
+    const float k = 0.002f;
+    s->gbias[0] += (gx_raw - s->gbias[0]) * k;
+    s->gbias[1] += (gy_raw - s->gbias[1]) * k;
+    s->gbias[2] += (gz_raw - s->gbias[2]) * k;
+  }
+
+  const float gxr = gx_raw - s->gbias[0];
+  const float gyr_ = gy_raw - s->gbias[1];
+  const float gzr = gz_raw - s->gbias[2];
 
   complementaryUpdate(s, axg, ayg, azg, gxr, gyr_, gzr, dt > 0.5f ? 0.02f : dt);
 }

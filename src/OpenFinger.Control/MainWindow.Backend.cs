@@ -193,6 +193,10 @@ public partial class MainWindow
     private readonly int[] _imuCurlBaselineSamples = new int[5];
     private readonly double[] _imuSplayBaseline = new double[5];
     private readonly bool[] _imuSplayBaselineReady = new bool[5];
+    // 静止检测：手指不动时快速把基线拉回，抑制无磁力计的 yaw 漂移
+    private readonly double[] _imuStillSeconds = new double[5];
+    private readonly System.Windows.Media.Media3D.Quaternion[] _imuLastQuat = new System.Windows.Media.Media3D.Quaternion[5];
+    private readonly DateTime[] _imuLastQuatUtc = new DateTime[5];
     // 输出平滑（IMU 的 pitch/yaw 噪声很直接，不平滑会在 Home 里抖成一片）
     private readonly double[] _imuCurlSmoothed = new double[5];
     private readonly double[] _imuSplaySmoothed = new double[5];
@@ -2899,6 +2903,7 @@ public partial class MainWindow
 
         hand.Normalize();
 
+        var nowUtc = DateTime.UtcNow;
         for (var finger = 1; finger <= 5; finger++)
         {
             var index = finger - 1;
@@ -2917,6 +2922,9 @@ public partial class MainWindow
             q.Normalize();
 
             var rel = MultiplyQuat(hand, ConjugateQuat(q));
+            var entry = GetFingerCalibration(index);
+            UpdateImuStillness(index, q, nowUtc);
+
             var curl = PitchDegrees(rel);
             if (curl > 60 && curl < 181)
             {
@@ -2929,30 +2937,47 @@ public partial class MainWindow
 
             curl = Math.Clamp(curl < 0 ? 95 + curl : curl, 0, 95);
 
-            var half = curl * Math.PI / 360.0;
-            var curlQ = new System.Windows.Media.Media3D.Quaternion(Math.Sin(half), 0, 0, Math.Cos(half));
-            var decurled = MultiplyQuat(curlQ, q);
-            var splayRaw = YawDegrees(MultiplyQuat(hand, ConjugateQuat(decurled)));
-
-            if (!_imuSplayBaselineReady[index])
+            if (entry is { HasSplayAxis: true } && entry.SplayDeg > 8.0)
             {
-                _imuSplayBaseline[index] = splayRaw;
-                _imuSplayBaselineReady[index] = true;
+                // 有校准轴：直接把手背→手指的相对旋转投影到"张开轴"上
+                var referenceQ = new System.Windows.Media.Media3D.Quaternion(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+                var relativeToReference = MultiplyQuat(ConjugateQuat(referenceQ), rel);
+                var splayDeg = SignedAngleDegrees(
+                    relativeToReference,
+                    new System.Windows.Media.Media3D.Vector3D(entry.SplayAxisX, entry.SplayAxisY, entry.SplayAxisZ));
+                _imuSplay[index] = Math.Clamp(splayDeg / entry.SplayDeg, -1.0, 1.0);
             }
-            else if (curl < 12)
+            else
             {
-                _imuSplayBaseline[index] += (splayRaw - _imuSplayBaseline[index]) * 0.02;
-            }
+                // 没有张开轴：旧的"除掉 curl 再取 yaw"+ 自适应基线
+                var half = curl * Math.PI / 360.0;
+                var curlQ = new System.Windows.Media.Media3D.Quaternion(Math.Sin(half), 0, 0, Math.Cos(half));
+                var decurled = MultiplyQuat(curlQ, q);
+                var splayRaw = YawDegrees(MultiplyQuat(hand, ConjugateQuat(decurled)));
 
-            // 归一化到 ±60°，不容易打满；万一已经饱和，就用更快的速率把基线拉回
-            var normalized = (splayRaw - _imuSplayBaseline[index]) / 60.0;
-            if (Math.Abs(normalized) > 0.8)
-            {
-                _imuSplayBaseline[index] += (splayRaw - _imuSplayBaseline[index]) * 0.05;
-                normalized = (splayRaw - _imuSplayBaseline[index]) / 60.0;
-            }
+                if (!_imuSplayBaselineReady[index])
+                {
+                    _imuSplayBaseline[index] = splayRaw;
+                    _imuSplayBaselineReady[index] = true;
+                }
+                else if (curl < 12)
+                {
+                    // 静止时回锚快（漂移主要发生在静止期），动起来就放慢避免把真实张开吃掉
+                    var anchorRate = _imuStillSeconds[index] >= 1.0 ? 0.25 : 0.02;
+                    _imuSplayBaseline[index] += (splayRaw - _imuSplayBaseline[index]) * anchorRate;
+                }
 
-            _imuSplay[index] = Math.Clamp(normalized, -1.0, 1.0);
+                // 归一化到 ±60°，不容易打满；万一已经饱和，就用更快的速率把基线拉回
+                var normalized = (splayRaw - _imuSplayBaseline[index]) / 60.0;
+                if (Math.Abs(normalized) > 0.8)
+                {
+                    var pullRate = _imuStillSeconds[index] >= 1.0 ? 0.2 : 0.05;
+                    _imuSplayBaseline[index] += (splayRaw - _imuSplayBaseline[index]) * pullRate;
+                    normalized = (splayRaw - _imuSplayBaseline[index]) / 60.0;
+                }
+
+                _imuSplay[index] = Math.Clamp(normalized, -1.0, 1.0);
+            }
             // 前 25 帧当作静止，取平均作为基线（抵消 IMU 安装角偏移）
             if (_imuCurlBaselineSamples[index] < 25)
             {
@@ -3015,6 +3040,40 @@ public partial class MainWindow
         a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y,
         a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X,
         a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W);
+
+    /// <summary>取某根手指的有效校准项；没有校准或该指未参与时返回 null。</summary>
+    private OpenFinger.Control.Core.ImuFingerCalibration? GetFingerCalibration(int index)
+    {
+        var calibration = _imuCalibration;
+        if (calibration is null || index < 0 || index >= calibration.Fingers.Count)
+        {
+            return null;
+        }
+
+        var entry = calibration.Fingers[index];
+        return entry.Valid ? entry : null;
+    }
+
+    /// <summary>用四元数变化率判断手指是否静止（角速度阈值 0.06 rad/s）。</summary>
+    private void UpdateImuStillness(int index, System.Windows.Media.Media3D.Quaternion q, DateTime nowUtc)
+    {
+        var last = _imuLastQuatUtc[index];
+        var dt = (nowUtc - last).TotalSeconds;
+        if (last != DateTime.MinValue && dt > 0.001 && dt < 0.5)
+        {
+            var dot = Math.Abs(QuaternionDot(_imuLastQuat[index], q));
+            var angle = 2.0 * Math.Acos(Math.Clamp(dot, 0.0, 1.0));
+            var rate = angle / dt;
+            _imuStillSeconds[index] = rate < 0.06 ? _imuStillSeconds[index] + dt : 0.0;
+        }
+
+        _imuLastQuat[index] = q;
+        _imuLastQuatUtc[index] = nowUtc;
+    }
+
+    private static double QuaternionDot(
+        System.Windows.Media.Media3D.Quaternion a, System.Windows.Media.Media3D.Quaternion b)
+        => (a.W * b.W) + (a.X * b.X) + (a.Y * b.Y) + (a.Z * b.Z);
 
     private static double PitchDegrees(System.Windows.Media.Media3D.Quaternion q)
     {
