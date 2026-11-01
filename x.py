@@ -166,7 +166,7 @@ def generate_version_files() -> None:
     fw = ROOT / "src" / "firmware" / "common" / "openfinger_version.h"
     fw.parent.mkdir(parents=True, exist_ok=True)
     fw.write_text(
-        f'''#pragma once\n\n#define OPENFINGER_PRODUCT_VERSION "{v}"\n#define OPENFINGER_FIRMWARE_VERSION OPENFINGER_PRODUCT_VERSION\n#define OPENFINGER_PROTOCOL_VERSION {pv}\n''',
+        f'''#pragma once\n\n#define OPENFINGER_PRODUCT_VERSION "{v}"\n#ifndef OPENFINGER_FIRMWARE_VERSION\n#define OPENFINGER_FIRMWARE_VERSION OPENFINGER_PRODUCT_VERSION\n#endif\n#define OPENFINGER_PROTOCOL_VERSION {pv}\n''',
         encoding="utf-8",
     )
 

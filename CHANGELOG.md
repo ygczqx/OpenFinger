@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.2
+
+固件包刷新与版本生成修复。
+
+固件包：
+
+- `esp32s3-supermini-0.3.1` 重命名为 `esp32s3-supermini-pot-0.3.2`，manifest id 改为
+  `ofc-esp32s3-pot-0.3.2`，固件页可与 IMU 包区分。
+- 两个 S3 固件包都用当前源码重建刷新：
+  - POT 包补上 `chip_temp_c`（芯片温度）与 `host_active`（主机心跳）状态字段。
+  - IMU 包版本推进到 `0.1.2-imu`。
+- IMU manifest 的 `version` 改为 `0.1.2-imu`，与镜像里编译出的版本字符串一致。
+- 移除不再维护的 `esp32c3-supermini-0.3.1` 固件包。
+
+工具链：
+
+- 修复 `python x.py version` 生成的 `src/firmware/common/openfinger_version.h`：
+  `OPENFINGER_FIRMWARE_VERSION` 改为 `#ifndef` 保护，不再覆盖 platformio.ini 中按环境指定的
+  固件版本（此前 IMU 构建会被改写成产品版本，IMU 包再次构建会报 `0.3.x` 而不是 `0.1.x-imu`）。
+- 新增 `tools/check_firmware_packages.py`：校验固件包的镜像结构、XOR 校验和、追加 SHA-256、
+  分区表、manifest 偏移、版本字符串以及 POT/IMU 变体指纹。
+
 ## 0.3.1
 
 固件健壮性与配置一致性修复。

@@ -1,8 +1,8 @@
 {
-  "id": "ofc-esp32s3-imu-0.1.1",
-  "display_name": "ESP32-S3 SuperMini IMU固件0.1.1",
+  "id": "ofc-esp32s3-imu-0.1.2",
+  "display_name": "ESP32-S3 SuperMini IMU固件0.1.2",
   "target": "esp32s3",
-  "version": "0.1.1",
+  "version": "0.1.2-imu",
   "report_rate_hz": 30,
   "boot_hint": "IMU 固件：BMI160 默认接在 SDA=GPIO6 / SCL=GPIO11（可用 OFADC_CFG imu_sda=..&imu_scl=.. 修改）。0.1.1 起 IMU 引脚会真正写入 NVS，重启不再丢失；引脚与手指/摇杆/马达/按键冲突时会被拒绝。第一次刷写可能需要手动进入下载模式：按住 BOOT，轻按一次 RESET，再松开 BOOT。",
   "default_profile": {
