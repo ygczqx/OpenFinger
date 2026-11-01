@@ -19,6 +19,7 @@
 #include <Wire.h>
 #include <WiFiUdp.h>
 #include <Preferences.h>
+#include "driver/temp_sensor.h"
 #include "openfinger_pin_config.h"
 #include "openfinger_version.h"
 
@@ -666,6 +667,62 @@ static int batteryMvCached = -1;
 static unsigned long batterySampledAtMs = 0;
 static const unsigned long BATTERY_SAMPLE_INTERVAL_MS = 2000;
 
+// ---------------- 芯片内部温度 ----------------
+// Arduino 的 temperatureRead() 固定用 TSENS_DAC_L2（-10~80℃）并且忽略返回码，
+// 超过 80℃ 之后换算结果不可信（曾经显示过 120℃）。这里自己读：
+//   1. 先用 L2 读，靠近上沿再切 L0（50~125℃）重读；
+//   2. 检查 esp_err_t 和 NaN；
+//   3. 结果超出 -20~125℃ 直接判为无效，上报 -1。
+static bool readChipTempWithRange(temp_sensor_dac_offset_t offset, float* out_value) {
+  if (out_value == nullptr) {
+    return false;
+  }
+
+  temp_sensor_config_t cfg = TSENS_CONFIG_DEFAULT();
+  cfg.dac_offset = offset;
+  cfg.clk_div = 6;
+
+  if (temp_sensor_set_config(cfg) != ESP_OK) {
+    return false;
+  }
+  if (temp_sensor_start() != ESP_OK) {
+    temp_sensor_stop();
+    return false;
+  }
+
+  float value = NAN;
+  const esp_err_t read_result = temp_sensor_read_celsius(&value);
+  temp_sensor_stop();
+
+  if (read_result != ESP_OK || isnan(value)) {
+    return false;
+  }
+
+  *out_value = value;
+  return true;
+}
+
+static int readChipTempC() {
+  float value = 0.0f;
+  if (!readChipTempWithRange(TSENS_DAC_L2, &value)) {
+    return -1;
+  }
+
+  // L2 的量程是 -10~80℃，接近上沿时换到 L0（50~125℃，误差 <3℃）重读一次。
+  if (value >= 75.0f) {
+    float hot_value = 0.0f;
+    if (readChipTempWithRange(TSENS_DAC_L0, &hot_value)) {
+      value = hot_value;
+    }
+  }
+
+  if (value < -20.0f || value > 125.0f) {
+    return -1;
+  }
+
+  return (int)lroundf(value);
+}
+
 static String statusJson() {
   // 固定容量，避免 40 多次 += 触发反复 realloc（每秒一次心跳的话，堆很快就碎）。
   String json;
@@ -717,8 +774,8 @@ static String statusJson() {
   json += ",\"imu_scl\":" + String(imuSclPin);
 #endif
   json += ",\"imu_hz\":" + String(imuHz);
-  // 芯片内部温度（°C），用于判断是否过热
-  json += ",\"chip_temp_c\":" + String((int)temperatureRead());
+  // 芯片内部温度（°C），-1 表示这次读数不可信
+  json += ",\"chip_temp_c\":" + String(readChipTempC());
   json += ",\"host_active\":" + String(hostActive ? "true" : "false");
 #if OPENFINGER_IMU_ONLY
   json += ",\"imu_only\":true";
@@ -2341,18 +2398,28 @@ void loop() {
   handleWifiLink();
 
 #if OPENFINGER_IMU_ONLY
-  // 过热保护：结温过高时停止 IMU 采样，先保命
+  // 过热保护：传感器绝对精度差，所以不看绝对温度，只看"比开机基线高多少"。
+  // 高 50℃ 停 IMU 采样，回落到高 40℃ 再恢复（留 10℃ 迟滞）。
   static uint32_t lastTempCheckMs = 0;
   static bool overheated = false;
+  static int baselineTempC = INT_MIN;
   if (millis() - lastTempCheckMs > 2000) {
     lastTempCheckMs = millis();
-    const int chipTemp = (int)temperatureRead();
-    if (!overheated && chipTemp >= 90) {
-      overheated = true;
-      Serial.printf("THERMAL: %d C, IMU polling paused\n", chipTemp);
-    } else if (overheated && chipTemp <= 75) {
-      overheated = false;
-      Serial.printf("THERMAL: %d C, IMU polling resumed\n", chipTemp);
+    const int chipTemp = readChipTempC();
+    if (chipTemp > 0) {
+      if (baselineTempC == INT_MIN) {
+        baselineTempC = chipTemp;
+      }
+
+      const int hotLimit = baselineTempC + 50;
+      const int coolLimit = baselineTempC + 40;
+      if (!overheated && chipTemp >= hotLimit) {
+        overheated = true;
+        Serial.printf("THERMAL: %d C (baseline %d C), IMU polling paused\n", chipTemp, baselineTempC);
+      } else if (overheated && chipTemp <= coolLimit) {
+        overheated = false;
+        Serial.printf("THERMAL: %d C (baseline %d C), IMU polling resumed\n", chipTemp, baselineTempC);
+      }
     }
   }
 
