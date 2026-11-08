@@ -274,6 +274,18 @@ public partial class MainWindow
         LoadFirmwareSettingsIntoVm();
         _vm.PropertyChanged += ViewModel_PropertyChanged;
         _refreshTimer.Tick += async (_, _) => await RefreshDevicesAsync();
+
+        // 启动时就把内置的 espflash 解包好（用户只拷 exe / 杀软删了 FirmwareTools 也能刷写）
+        _ = System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                Core.BundledEspflash.EnsureAvailable();
+            }
+            catch
+            {
+            }
+        });
         _portAgeTimer.Tick += (_, _) => RefreshFirmwarePortAgeLabels();
         _runtimeUiTimer.Tick += (_, _) => FlushRuntimeUi();
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using OpenFinger.Control.Core;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -262,6 +263,13 @@ public static class FirmwareToolClient
             UseShellExecute = false,
             CreateNoWindow = true
         };
+
+        // 让固件工具用我们解包出来的 espflash（杀软删掉 FirmwareTools 时也能用）
+        var bundledEspflash = BundledEspflash.EnsureAvailable();
+        if (!string.IsNullOrWhiteSpace(bundledEspflash))
+        {
+            startInfo.Environment["OPENFINGER_ESPFLASH"] = bundledEspflash;
+        }
 
         foreach (var argument in arguments)
         {

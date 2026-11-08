@@ -437,7 +437,23 @@ bool ResolveBundledEspflashInvocation(ToolInvocation* out_invocation)
 
     const auto module_dir = ModuleDirectory();
     const auto repo_root = ResolveRepositoryRoot();
-    const std::vector<std::filesystem::path> candidates =
+
+    std::vector<std::filesystem::path> candidates;
+
+    // GUI 可以把"自己解包出来的 espflash"通过环境变量告诉我们（压缩包被杀软删掉时仍可用）
+    if (const char* env_path = std::getenv("OPENFINGER_ESPFLASH");
+        env_path != nullptr && *env_path != '\0')
+    {
+        candidates.emplace_back(env_path);
+    }
+
+    if (const char* local_app_data = std::getenv("LOCALAPPDATA");
+        local_app_data != nullptr && *local_app_data != '\0')
+    {
+        candidates.emplace_back(std::filesystem::path(local_app_data) / "OpenFinger" / "tools" / "espflash.exe");
+    }
+
+    const std::vector<std::filesystem::path> standard_candidates =
     {
         module_dir / "FirmwareTools" / "espflash.exe",
         module_dir / "FirmwareTools" / "espflash" / "espflash.exe",
@@ -445,6 +461,8 @@ bool ResolveBundledEspflashInvocation(ToolInvocation* out_invocation)
         repo_root / "src" / "OpenFinger.Control" / "FirmwareTools" / "espflash.exe",
         repo_root / ".codex_temp" / "cargo-root" / "bin" / "espflash.exe"
     };
+
+    candidates.insert(candidates.end(), standard_candidates.begin(), standard_candidates.end());
 
     for (const auto& candidate : candidates)
     {
@@ -547,7 +565,9 @@ bool ResolveEspflashInvocation(ToolInvocation* out_invocation, std::string* out_
 
     if (out_error != nullptr)
     {
-        *out_error = "could not find espflash.exe";
+        *out_error =
+            "找不到刷写组件 espflash.exe。请确认解压完整（程序旁边必须有 FirmwareTools\\espflash.exe），"
+            "或被安全软件（Windows Defender / 360）隔离了。";
     }
     return false;
 }
@@ -570,7 +590,9 @@ bool ResolveEsptoolInvocation(ToolInvocation* out_invocation, std::string* out_e
 
     if (out_error != nullptr)
     {
-        *out_error = "could not find esptool.py";
+        *out_error =
+            "找不到刷写组件：espflash.exe 与 esptool.py 都不可用。"
+            "请确认解压完整（程序旁边必须有 FirmwareTools\\espflash.exe），或被安全软件隔离了。";
     }
     return false;
 }

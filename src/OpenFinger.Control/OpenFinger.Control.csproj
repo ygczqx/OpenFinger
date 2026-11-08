@@ -7,8 +7,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>Assets\OpenFinger.ico</ApplicationIcon>
-    <Version>0.3.4</Version>
-    <AssemblyVersion>0.3.4.0</AssemblyVersion>
+    <Version>0.3.5</Version>
+    <AssemblyVersion>0.3.5.0</AssemblyVersion>
     <FileVersion>0.3.2.0</FileVersion>
     <InformationalVersion>0.3.2</InformationalVersion>
     <BundledFirmwareToolCandidate Condition="Exists('$(MSBuildProjectDirectory)\..\..\build\Release\openfinger_firmware_tool.exe')">$(MSBuildProjectDirectory)\..\..\build\Release\openfinger_firmware_tool.exe</BundledFirmwareToolCandidate>
@@ -33,6 +33,11 @@
   <Target Name="CleanStaleFirmwarePackages" BeforeTargets="PrepareForBuild">
     <RemoveDir Directories="$(OutDir)FirmwarePackages" Condition="Exists('$(OutDir)FirmwarePackages')" />
   </Target>
+  <ItemGroup>
+    <!-- 把 espflash 编进程序集：用户只拷 exe 或被杀软清掉 FirmwareTools 也能刷写 -->
+    <EmbeddedResource Include="FirmwareTools\espflash.exe" LogicalName="OpenFinger.Control.FirmwareTools.espflash.exe" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Include="FirmwarePackages\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="FirmwareTools\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
