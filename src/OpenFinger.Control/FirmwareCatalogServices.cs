@@ -251,6 +251,80 @@ public static class FirmwareToolClient
         return exe;
     }
 
+    /// <summary>
+    /// 带进度回调地运行固件工具：逐行读取 stdout，遇到 [stage] xxx 就叫一次回调，
+    /// 最后仍然返回完整 JSON（工具最后一行才是 JSON）。
+    /// </summary>
+    public static async Task<JsonObject> RunJsonAsync(
+        string[] arguments,
+        Action<string>? onOutputLine)
+    {
+        var executable = ResolveExecutable();
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = executable,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        var bundledEspflash = BundledEspflash.EnsureAvailable();
+        if (!string.IsNullOrWhiteSpace(bundledEspflash))
+        {
+            startInfo.Environment["OPENFINGER_ESPFLASH"] = bundledEspflash;
+        }
+
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("无法启动固件刷写器。");
+
+        var stdout = new System.Text.StringBuilder();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+
+        while (await process.StandardOutput.ReadLineAsync() is { } line)
+        {
+            stdout.AppendLine(line);
+            onOutputLine?.Invoke(line);
+        }
+
+        await process.WaitForExitAsync();
+        var error = (await stderrTask).Trim();
+        var output = stdout.ToString().Trim();
+        var payload = string.IsNullOrWhiteSpace(output) ? error : output;
+
+        // 工具最后一行才是 JSON，前面是日志
+        var jsonLine = output
+            .Split('\n')
+            .Select(item => item.Trim())
+            .LastOrDefault(item => item.StartsWith("{", StringComparison.Ordinal));
+        var candidate = jsonLine ?? payload;
+
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            throw new InvalidOperationException("固件刷写器没有返回任何内容。");
+        }
+
+        var node = JsonNode.Parse(candidate) as JsonObject;
+        if (node is null)
+        {
+            throw new InvalidOperationException(payload);
+        }
+
+        if (node["stderr"] is null && !string.IsNullOrWhiteSpace(error))
+        {
+            node["stderr"] = error;
+        }
+
+        return node;
+    }
+
     public static async Task<JsonObject> RunJsonAsync(params string[] arguments)
     {
         var executable = ResolveExecutable();

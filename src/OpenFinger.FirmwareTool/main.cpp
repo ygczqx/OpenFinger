@@ -1330,7 +1330,7 @@ int FirmwareToolMain(const std::vector<std::string>& arguments)
         }
 
         const bool ok = result.exit_code == 0;
-        const std::string message = ok ? "firmware package flashed" : "firmware package flash failed";
+        const std::string message = ok ? "固件包刷写完成" : "固件包刷写失败";
         std::cout << BuildCommandResponse(ok, command, message, result.output, repo_root, pio_path, used_port.empty() ? port : used_port);
         return ok ? 0 : result.exit_code;
     }
@@ -1406,6 +1406,8 @@ int FirmwareToolMain(const std::vector<std::string>& arguments)
 
 int main(int argc, char** argv)
 {
+    SetConsoleOutputCP(CP_UTF8);
+
     std::vector<std::string> arguments;
     for (int index = 1; index < argc; ++index)
     {

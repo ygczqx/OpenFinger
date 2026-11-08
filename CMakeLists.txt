@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.21)
 
 project(OpenFinger LANGUAGES CXX)
 
+# 静态链接 MSVC 运行库：分发给没装 VC++ Redistributable 的机器也能直接跑
+if(MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" OPENFINGER_VERSION)
 string(STRIP "${OPENFINGER_VERSION}" OPENFINGER_VERSION)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/PROTOCOL_VERSION" OPENFINGER_PROTOCOL_VERSION)

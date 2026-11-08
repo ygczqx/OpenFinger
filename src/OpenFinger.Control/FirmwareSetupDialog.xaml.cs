@@ -106,8 +106,13 @@ public partial class FirmwareSetupDialog : Window
     /// <summary>震动时长使用固件默认值（200 ms）。</summary>
     public int HapticPulseMs => 200;
 
-    /// <summary>开关模式已从界面移除，固定为"切换追踪"。</summary>
-    public string TrackingSwitchMode => "toggle";
+    /// <summary>
+    /// 开关模式已从界面移除：选了追踪开关引脚就用"接地按下（内部上拉）"这种最常见的接法，
+    /// 没选引脚则保持 disabled（固件只认 disabled / active_high_pulldown / active_low_pullup）。
+    /// </summary>
+    public string TrackingSwitchMode => GetSelectedPin(TrackingSwitchComboBox) >= 0
+        ? "active_low_pullup"
+        : "disabled";
     public int JoystickVrxPin => GetSelectedPin(JoystickVrxComboBox);
     public int JoystickVryPin => GetSelectedPin(JoystickVryComboBox);
     public int JoystickSwPin => GetSelectedPin(JoystickSwComboBox);

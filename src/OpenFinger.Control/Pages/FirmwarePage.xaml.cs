@@ -1,3 +1,4 @@
+using System;
 namespace OpenFinger.Control.Pages;
 
 public partial class FirmwarePage : UserControl
@@ -30,6 +31,19 @@ public partial class FirmwarePage : UserControl
     public void SetProgressText(string text)
     {
         FirmwareProgressTextBlock.Text = text;
+    }
+
+    /// <summary>刷写过程中的真实进度（0~1）+ 文案。</summary>
+    public void SetFlashProgress(double fraction, string? text)
+    {
+        var value = Math.Clamp(fraction, 0.0, 1.0);
+        FirmwareProgressBar.IsIndeterminate = false;
+        FirmwareProgressBar.Value = value;
+
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            FirmwareProgressTextBlock.Text = $"{text}（{value * 100:0}%）";
+        }
     }
 
     public void SetAdvancedMode(bool enabled)

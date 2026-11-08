@@ -2762,12 +2762,47 @@ public partial class MainWindow
             AppendFriendlyFirmwareLine($"已选择固件包：{package.Summary}");
             AppendFriendlyFirmwareLine($"目标串口：{_vm.FirmwarePort}");
 
+            // 按工具输出的 [stage] 行推进真实进度：bootloader → partitions → firmware
+            void OnFlashLine(string line)
+            {
+                var trimmed = line.Trim();
+                double fraction;
+                string label;
+
+                if (trimmed.Contains("[stage] bootloader", StringComparison.OrdinalIgnoreCase))
+                {
+                    fraction = 0.10;
+                    label = "正在写入 bootloader";
+                }
+                else if (trimmed.Contains("[stage] partitions", StringComparison.OrdinalIgnoreCase))
+                {
+                    fraction = 0.35;
+                    label = "正在写入分区表";
+                }
+                else if (trimmed.Contains("[stage] firmware", StringComparison.OrdinalIgnoreCase))
+                {
+                    fraction = 0.60;
+                    label = "正在写入固件";
+                }
+                else
+                {
+                    return;
+                }
+
+                FirmwarePageView?.SetFlashProgress(fraction, label);
+                SetPinnedStatusLine(label + "…", 2);
+            }
+
             var flashPayload = await FirmwareToolClient.RunJsonAsync(
-                "flash-package",
-                "--port",
-                _vm.FirmwarePort,
-                "--manifest",
-                package.ManifestPath);
+                new[]
+                {
+                    "flash-package",
+                    "--port",
+                    _vm.FirmwarePort,
+                    "--manifest",
+                    package.ManifestPath
+                },
+                OnFlashLine);
 
             AppendFirmwareToolPayload(flashPayload);
             if (!flashPayload["ok"]?.GetValue<bool>() ?? false)
@@ -2781,6 +2816,7 @@ public partial class MainWindow
                 _vm.FirmwarePort = usedPort;
             }
 
+            FirmwarePageView?.SetFlashProgress(1.0, "固件写入完成");
             AppendFriendlyFirmwareLine("固件写入完成，等待设备重启...");
             // 这一步只是"等串口回来"，失败不代表固件没刷进去；绝不能因为它失败就跳过运行配置写入。
             try
@@ -2794,7 +2830,7 @@ public partial class MainWindow
 
             if (ShouldSkipPostFlashRuntimeConfig(package, firmwareConfig))
             {
-                AppendFriendlyFirmwareLine("当前选择与 S3 内置固件默认值一致，已跳过刷后运行配置写入。");
+                AppendFriendlyFirmwareLine("当前选择与内置固件默认值一致，已跳过。进行配置写入。");
             }
             else
             {
