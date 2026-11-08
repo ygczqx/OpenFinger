@@ -502,6 +502,16 @@
                         </ToggleButton>
                         
                         <Path x:Name="Arrow" Grid.Column="2" Fill="{DynamicResource BrushSubText}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M 0 0 L 4 4 L 8 0 Z" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                        <!-- 引脚冲突时显示的红色边框（由代码控制 Visibility） -->
+                        <Border x:Name="ConflictRing"
+                                Grid.ColumnSpan="3"
+                                BorderBrush="#E5484D"
+                                BorderThickness="2"
+                                CornerRadius="6"
+                                Visibility="Collapsed"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
+
                         <Popup x:Name="PART_Popup" AllowsTransparency="true" Grid.ColumnSpan="3" Placement="Bottom" Margin="1" IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}" PopupAnimation="Fade">
                             <Border x:Name="DropDownBorder" Background="{DynamicResource BrushInput}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="6" MaxHeight="{TemplateBinding MaxDropDownHeight}" MinWidth="{Binding ActualWidth, ElementName=TemplateRoot}">
                                 <ScrollViewer x:Name="DropDownScrollViewer" CanContentScroll="True">

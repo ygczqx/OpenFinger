@@ -12,7 +12,6 @@ public partial class FirmwarePage : UserControl
     {
         FirmwareCatalogStatusText.Text = state.CatalogStatus;
         CurrentFirmwareField.Value = state.CurrentFirmwareText;
-        TargetFirmwareField.Value = state.TargetFirmwareText;
         SetAdvancedMode(state.ShowAdvanced);
         SetProgressState(state.Busy, state.ProgressText);
     }

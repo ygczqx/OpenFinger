@@ -1251,7 +1251,8 @@ static void processProvisionPayload(const String& query) {
 static void driveHapticIfNeeded();
 
 static void sendAdcFrame() {
-  if (WiFi.status() != WL_CONNECTED || !udpTargetValid) return;
+  // 没连 Wi-Fi 时也要继续采样：数据帧从 USB 串口发给 GUI（校准页/设置页要用）
+  const bool wifiReady = (WiFi.status() == WL_CONNECTED && udpTargetValid);
 
   unsigned long now = millis();
   if (now - lastAdcMs < adcIntervalMs) return;
@@ -1294,10 +1295,20 @@ static void sendAdcFrame() {
   );
 
   if (len > 0) {
+    if (!wifiReady) {
+      // 没连上 Wi-Fi：数据帧走 USB 串口
+      Serial.print(packet);
+      if (imuSerialDebug) {
+        Serial.flush();
+      }
+    }
+
     driveHapticIfNeeded();
-    udp.beginPacket(hostIp, hostUdpPort);
-    udp.write((const uint8_t*)packet, (size_t)len);
-    udp.endPacket();
+    if (wifiReady) {
+      udp.beginPacket(hostIp, hostUdpPort);
+      udp.write((const uint8_t*)packet, (size_t)len);
+      udp.endPacket();
+    }
   }
 }
 #endif  // !OPENFINGER_IMU_ONLY
@@ -2506,10 +2517,12 @@ void loop() {
   if (WiFi.status() == WL_CONNECTED) {
     if (!identifyActive) ledSet(true);
     sendHeartbeat();
-    sendAdcFrame();
   } else if (!identifyActive) {
     ledSet(false);
   }
+
+  // 没连 Wi-Fi 时也发帧（走串口）：校准页/设置页要靠它显示手指数据
+  sendAdcFrame();
 #endif
 
   delay(2);

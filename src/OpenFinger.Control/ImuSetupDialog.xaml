@@ -90,25 +90,11 @@
 
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel>
-                    <TextBlock Text="上报" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,14" />
+                    <TextBlock Text="轴向映射" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,14" />
 
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="16" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="上报频率" Style="{StaticResource InputLabelStyle}" />
-                            <ComboBox x:Name="RateComboBox" Style="{StaticResource SelectInputStyle}" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="轴向映射" Style="{StaticResource InputLabelStyle}" />
-                            <ComboBox x:Name="AxisMapComboBox" Style="{StaticResource SelectInputStyle}" />
-                        </StackPanel>
-                    </Grid>
+                    <StackPanel>
+                        <ComboBox x:Name="AxisMapComboBox" Style="{StaticResource SelectInputStyle}" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

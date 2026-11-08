@@ -119,7 +119,21 @@ public sealed class FirmwareBundleManifest
     public string DirectoryPath => Path.GetDirectoryName(ManifestPath) ?? string.Empty;
 
     [JsonIgnore]
-    public string Summary => $"{DisplayName} · {Version} · {ReportRateHz} Hz";
+    /// <summary>
+    /// 下拉列表里显示的名字：把"固件"换成 "_"，并把 "_" 两边的空格去掉。
+    /// 例：ESP32-S3 SuperMini POT 固件 0.3.3 → ESP32-S3 SuperMini POT_0.3.3
+    /// </summary>
+    public string Summary
+    {
+        get
+        {
+            var name = (DisplayName ?? string.Empty).Replace("固件", "_", StringComparison.Ordinal);
+
+            // 只收掉 "_" 两边的空格，保留其它空格（如 "ESP32-S3 SuperMini"）
+            name = System.Text.RegularExpressions.Regex.Replace(name, @"\s*_\s*", "_");
+            return name.Trim();
+        }
+    }
 }
 
 public static class FirmwareCatalogService

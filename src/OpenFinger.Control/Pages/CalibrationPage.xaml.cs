@@ -16,6 +16,25 @@ public partial class CalibrationPage : UserControl
     private bool _suppressPoseOffsetEvents;
     private bool _realtimeExpanded = true;
 
+    /// <summary>USB 直连模式提示：设备没配 Wi-Fi / 没连上 Wi-Fi 时显示。</summary>
+    public void SetUsbFallbackVisible(bool visible)
+    {
+        if (UsbFallbackBorder is null)
+        {
+            return;
+        }
+
+        UsbFallbackBorder.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnConfigureWifiClick(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is MainWindow owner)
+        {
+            owner.NavigateToDevices();
+        }
+    }
+
     public CalibrationPage()
     {
         _hapticDebounce.Tick += OnHapticDebounceTick;

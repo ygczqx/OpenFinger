@@ -150,9 +150,7 @@
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="进入刷写" Click="OnOpenFirmwareClick" />
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="校准与设置" Click="OnOpenCalibrationClick" />
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="状态" Click="OnOpenDiagnosticsClick" />
-                        <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="SteamVR" Click="OnOpenSteamVrClick" />
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="设置" Click="OnOpenSettingsClick" />
-                        <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="启动 SteamVR" Click="OnStartSteamVrClick" />
                     </WrapPanel>
                 </StackPanel>
             </Border>

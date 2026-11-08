@@ -246,6 +246,9 @@ public sealed class DeviceVm : ObservableObject
 
     public string ChipTempText { get => _chipTempText; set => SetProperty(ref _chipTempText, value); }
 
+    /// <summary>格式化后的固件版本（POT_0.3.3 / IMU_0.1.3）。</summary>
+    public string FirmwareVersionText => OpenFinger.Control.MainWindow.FormatFirmwareVersion(FirmwareVersion);
+
     public int ChipTempC { get; set; } = int.MinValue;
     public string CalibrationState { get => _calibrationState; set => SetProperty(ref _calibrationState, value); }
     public string LastSeenTransport { get => _lastSeenTransport; set => SetProperty(ref _lastSeenTransport, value); }

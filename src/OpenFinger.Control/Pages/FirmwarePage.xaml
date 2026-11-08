@@ -83,7 +83,6 @@
                     </Grid>
 
                     <controls:LabeledReadonlyField x:Name="CurrentFirmwareField" Label="当前固件" Value="未识别" />
-                    <controls:LabeledReadonlyField x:Name="TargetFirmwareField" Label="待刷写内容" Value="未选择" />
 
                     <Border Background="{DynamicResource BrushInputReadonly}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,4,0,0">
                         <TextBlock x:Name="FirmwareCatalogStatusText"

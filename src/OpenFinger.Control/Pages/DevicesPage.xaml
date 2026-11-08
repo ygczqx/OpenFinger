@@ -102,7 +102,7 @@
                                                         </Grid.ColumnDefinitions>
                                                         <StackPanel Grid.Column="0">
                                                             <TextBlock Text="固件" Foreground="{DynamicResource BrushSubText}" FontSize="11.5" />
-                                                            <TextBlock Text="{Binding FirmwareVersion}" Foreground="{DynamicResource BrushText}" FontWeight="SemiBold" />
+                                                            <TextBlock Text="{Binding FirmwareVersionText}" Foreground="{DynamicResource BrushText}" FontWeight="SemiBold" />
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="1">
                                                             <TextBlock Text="校准" Foreground="{DynamicResource BrushSubText}" FontSize="11.5" />

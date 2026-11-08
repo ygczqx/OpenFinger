@@ -1,5 +1,8 @@
 using System.Collections;
 using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace OpenFinger.Control;
 
@@ -300,7 +303,11 @@ public partial class FirmwareSetupDialog : Window
                          JoystickVryComboBox,
                          JoystickSwComboBox,
                          BatteryAdcComboBox,
-                         BatteryChargeComboBox
+                         BatteryChargeComboBox,
+                         HapticComboBox,
+                         ButtonSystemComboBox,
+                         ButtonAComboBox,
+                         ButtonBComboBox
                      }))
         {
             comboBox.SelectionChanged += OnSelectionChanged;
@@ -326,23 +333,143 @@ public partial class FirmwareSetupDialog : Window
     private void RefreshValidationState()
     {
         var message = BuildValidationMessage();
-        var hasError = !string.IsNullOrWhiteSpace(message);
-        ValidationBorder.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
+        HighlightConflictingPins();
+        var hasMessage = !string.IsNullOrWhiteSpace(message);
+
+        // 只有"必须拦下"的错误才禁用按钮；引脚冲突之类只提醒，允许继续刷写
+        _validationBlocksFlash = hasMessage && _validationMessageIsBlocking;
+
+        // 引脚冲突只用红框提示，不再弹红色提示卡片；硬错误仍然显示
+        ValidationBorder.Visibility = _validationBlocksFlash ? Visibility.Visible : Visibility.Collapsed;
         ValidationTextBlock.Text = message;
-        ConfirmButton.IsEnabled = !hasError;
+        ConfirmButton.IsEnabled = !_validationBlocksFlash;
+    }
+
+    // true = 这条提示必须拦下刷写；false = 只是提示
+    private bool _validationMessageIsBlocking;
+    private bool _validationBlocksFlash;
+
+
+    /// <summary>
+    /// 引脚冲突时把这个引脚选项的边框变红（实时，选择一变就刷新）；不冲突的恢复原样。
+    /// 共享来源下拉不参与。
+    /// </summary>
+    private void HighlightConflictingPins()
+    {
+        var effectivePins = ResolveEffectivePins(out _);
+
+        // 引脚 -> 用到它的下拉框
+        var owners = new Dictionary<int, List<ComboBox>>();
+
+        void Add(int pin, ComboBox? comboBox)
+        {
+            if (pin < 0 || comboBox is null)
+            {
+                return;
+            }
+
+            if (!owners.TryGetValue(pin, out var list))
+            {
+                list = new List<ComboBox>();
+                owners[pin] = list;
+            }
+
+            list.Add(comboBox);
+        }
+
+        // 共用来源（共享某根手指）的手指不参与冲突判断：它的引脚是派生出来的，不是独立选择
+        var sharedFingers = new HashSet<ComboBox>();
+        foreach (var field in _fingerFields.Values)
+        {
+            var shareKey = field.ShareComboBox.SelectedValue as string ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(shareKey))
+            {
+                sharedFingers.Add(field.PinComboBox);
+            }
+        }
+
+        foreach (var (key, value) in effectivePins)
+        {
+            if (_fingerFields.TryGetValue(key, out var field) && !sharedFingers.Contains(field.PinComboBox))
+            {
+                Add(value, field.PinComboBox);
+            }
+        }
+
+        Add(TrackingSwitchPin, TrackingSwitchComboBox);
+        Add(JoystickVrxPin, JoystickVrxComboBox);
+        Add(JoystickVryPin, JoystickVryComboBox);
+        Add(JoystickSwPin, JoystickSwComboBox);
+        Add(BatteryAdcPin, BatteryAdcComboBox);
+        Add(BatteryChargePin, BatteryChargeComboBox);
+        Add(HapticPin, HapticComboBox);
+        Add(ButtonSystemPin, ButtonSystemComboBox);
+        Add(ButtonAPin, ButtonAComboBox);
+        Add(ButtonBPin, ButtonBComboBox);
+
+        var conflicting = new HashSet<ComboBox>();
+        foreach (var pair in owners)
+        {
+            if (pair.Value.Count > 1)
+            {
+                foreach (var comboBox in pair.Value)
+                {
+                    conflicting.Add(comboBox);
+                }
+            }
+        }
+
+        foreach (var comboBox in AllPinCombos())
+        {
+            // 共用来源的引脚下拉直接不标红
+            var conflict = conflicting.Contains(comboBox) && !sharedFingers.Contains(comboBox);
+            SetConflictRing(comboBox, conflict);
+        }
+    }
+
+    /// <summary>显示/隐藏下拉框模板里的红色冲突边框。</summary>
+    private static void SetConflictRing(ComboBox comboBox, bool conflict)
+    {
+        comboBox.ApplyTemplate();
+        if (comboBox.Template?.FindName("ConflictRing", comboBox) is Border ring)
+        {
+            ring.Visibility = conflict ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private IEnumerable<ComboBox> AllPinCombos()
+    {
+        foreach (var field in _fingerFields.Values)
+        {
+            yield return field.PinComboBox;
+        }
+
+        yield return TrackingSwitchComboBox;
+        yield return JoystickVrxComboBox;
+        yield return JoystickVryComboBox;
+        yield return JoystickSwComboBox;
+        yield return BatteryAdcComboBox;
+        yield return BatteryChargeComboBox;
+        yield return HapticComboBox;
+        yield return ButtonSystemComboBox;
+        yield return ButtonAComboBox;
+        yield return ButtonBComboBox;
     }
 
     private string BuildValidationMessage()
     {
+        _validationMessageIsBlocking = false;
         var effectivePins = ResolveEffectivePins(out var resolveError);
         if (!string.IsNullOrWhiteSpace(resolveError))
         {
+            _validationMessageIsBlocking = true;
             return resolveError;
         }
 
         var usedAdcPins = effectivePins.Values.Where(pin => pin >= 0).Distinct().ToHashSet();
         if (usedAdcPins.Count == 0)
         {
+            _validationMessageIsBlocking = true;
             return "至少需要有一个有效的手指 ADC 输入。";
         }
 
@@ -559,7 +686,7 @@ public partial class FirmwareSetupDialog : Window
     private void OnConfirmClick(object sender, RoutedEventArgs e)
     {
         RefreshValidationState();
-        if (!ConfirmButton.IsEnabled)
+        if (_validationBlocksFlash)
         {
             return;
         }

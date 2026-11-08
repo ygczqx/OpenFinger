@@ -67,6 +67,37 @@
                            TextWrapping="Wrap" />
             </Border>
 
+            <!-- USB 直连提示（设备没配 Wi-Fi 或没连上 Wi-Fi 时显示） -->
+            <Border x:Name="UsbFallbackBorder"
+                    Background="{DynamicResource BrushWarningBg}"
+                    BorderBrush="{DynamicResource BrushWarningBorder}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14,12"
+                    Margin="0,0,0,16"
+                    Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="未配置wifi信息，当前从usb连接获取手指数据。"
+                               Foreground="{DynamicResource BrushWarningText}"
+                               FontSize="13"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            x:Name="ConfigureWifiButton"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Content="配置WiFi"
+                            Height="30"
+                            MinWidth="92"
+                            Margin="12,0,0,0"
+                            Click="OnConfigureWifiClick" />
+                </Grid>
+            </Border>
+
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />

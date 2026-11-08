@@ -827,6 +827,7 @@ public partial class MainWindow
             var source = device ?? _vm.SelectedDevice;
             var role = string.IsNullOrWhiteSpace(source?.Role) ? _vm.Role : source!.Role;
             role = string.IsNullOrWhiteSpace(role) ? "unknown" : role.Trim().ToLowerInvariant();
+            PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));   // 让出串口
             await OpenFingerWire.SendSerialCommandAsync(port, OpenFingerWire.BuildRoleCommand(role));
             // 同步写回本地设备记录并落盘；否则设备列表每 3 秒刷新一次，
             // 会按旧记录重新渲染，看起来像"改完又恢复"。
@@ -1177,8 +1178,10 @@ public partial class MainWindow
                 _vm.FirmwarePackages.Add(FirmwareCatalogService.ToPackageVm(manifest));
             }
 
-            _vm.FirmwareCatalogStatus = _vm.FirmwarePackages.Count > 0
-                ? $"已找到 {_vm.FirmwarePackages.Count} 个内置固件包。"
+            EnsureExternalPackageSentinel();
+
+            _vm.FirmwareCatalogStatus = _vm.FirmwarePackages.Count > 1
+                ? $"已找到 {_vm.FirmwarePackages.Count - 1} 个内置固件包。"
                 : "没有找到内置固件包，请检查 FirmwarePackages 目录。";
 
             SelectRecommendedFirmwarePackage();
@@ -1196,9 +1199,112 @@ public partial class MainWindow
 
     public void NotifyFirmwarePackageSelectionChanged()
     {
+        if (_vm.SelectedFirmwarePackage is not null
+            && string.Equals(_vm.SelectedFirmwarePackage.Id, ExternalPackageSentinelId, StringComparison.OrdinalIgnoreCase))
+        {
+            _ = HandleExternalPackageSelectionAsync();
+            return;
+        }
+
         _firmwareReportRateUserOverride = false;
         ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
         RefreshUiFromState();
+    }
+
+    /// <summary>"从外部选择固件…"这一项的内部 Id。</summary>
+    private const string ExternalPackageSentinelId = "__external_package__";
+
+    /// <summary>在固件包列表末尾插入"从外部选择固件…"。</summary>
+    private void EnsureExternalPackageSentinel()
+    {
+        if (_vm.FirmwarePackages.Any(item =>
+                string.Equals(item.Id, ExternalPackageSentinelId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        _vm.FirmwarePackages.Add(new FirmwarePackageVm
+        {
+            Id = ExternalPackageSentinelId,
+            DisplayName = "从外部选择固件…",
+            Summary = "从外部选择固件…",
+            Target = FirmwareTargetCatalog.Esp32S3,
+            Version = string.Empty
+        });
+    }
+
+    /// <summary>选中"从外部选择固件…"：弹文件框 → 解压/读清单 → 加进列表并选中。</summary>
+    private async Task HandleExternalPackageSelectionAsync()
+    {
+        var fallback = _vm.FirmwarePackages.FirstOrDefault(item =>
+            !string.Equals(item.Id, ExternalPackageSentinelId, StringComparison.OrdinalIgnoreCase));
+
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择外部固件包",
+            Filter = "固件包 (*.zip)|*.zip|固件清单 (manifest.json)|manifest.json|所有文件 (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        if (dialog.ShowDialog(this) != true)
+        {
+            _vm.SelectedFirmwarePackage = fallback;
+            return;
+        }
+
+        try
+        {
+            var path = dialog.FileName;
+            string manifestPath;
+
+            if (string.Equals(Path.GetFileName(path), "manifest.json", StringComparison.OrdinalIgnoreCase))
+            {
+                manifestPath = path;
+            }
+            else
+            {
+                var targetDir = Path.Combine(Path.GetTempPath(), "OpenFinger", "external", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(targetDir);
+                System.IO.Compression.ZipFile.ExtractToDirectory(path, targetDir, overwriteFiles: true);
+
+                manifestPath = Directory
+                    .EnumerateFiles(targetDir, "manifest.json", SearchOption.AllDirectories)
+                    .FirstOrDefault()
+                    ?? throw new InvalidOperationException("压缩包里没有 manifest.json。");
+            }
+
+            var manifest = FirmwareCatalogService.LoadManifestOrThrow(manifestPath);
+            var package = FirmwareCatalogService.ToPackageVm(manifest);
+
+            // 插在"外部选择"项之前
+            var insertAt = _vm.FirmwarePackages.Count;
+            for (var i = 0; i < _vm.FirmwarePackages.Count; i++)
+            {
+                if (string.Equals(_vm.FirmwarePackages[i].Id, ExternalPackageSentinelId, StringComparison.OrdinalIgnoreCase))
+                {
+                    insertAt = i;
+                    break;
+                }
+            }
+
+            _vm.FirmwarePackages.Insert(insertAt, package);
+            _vm.SelectedFirmwarePackage = package;
+            _config.Firmware.LastPackageId = package.Id;
+            _configStore.Save(_config);
+
+            AppendLog($"已载入外部固件包：{package.Summary}");
+            SetPinnedStatusLine($"已载入外部固件包：{package.DisplayName}", 5);
+            ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
+            RefreshUiFromState();
+        }
+        catch (Exception ex)
+        {
+            SetPinnedStatusLine($"载入外部固件包失败：{ex.Message}", 8);
+            AppendLog($"载入外部固件包失败：{ex.Message}");
+            _vm.SelectedFirmwarePackage = fallback;
+        }
+
+        await Task.CompletedTask;
     }
 
     public async Task ReverifySelectedFirmwareAsync()
@@ -1931,6 +2037,14 @@ public partial class MainWindow
 
             var mergedDevices = MergeDevices(devices);
             EnrichDevicesFromRecentHeartbeat(mergedDevices, nowUtc);
+
+            foreach (var item in mergedDevices)
+            {
+                if (item.Online)
+                {
+                    _sessionConnectedDeviceKeys.Add(BuildSessionDeviceKey(item.Mac, item.Id));
+                }
+            }
 
             var ordered = mergedDevices
                 .OrderByDescending(item => item.Online)
@@ -2757,6 +2871,9 @@ public partial class MainWindow
                 return;
             }
 
+            // 刷写前必须放开串口（USB 读取器占用时刷写工具打不开端口）
+            _usbRuntimeReader.Stop();
+
             ResetFirmwareLogs();
             SetFirmwareBusy(true, "正在准备固件刷写...");
             AppendFriendlyFirmwareLine($"已选择固件包：{package.Summary}");
@@ -2828,9 +2945,29 @@ public partial class MainWindow
                 AppendFriendlyFirmwareLine($"未在预期时间内读到设备状态（继续写入运行配置）: {ex.Message}");
             }
 
-            if (ShouldSkipPostFlashRuntimeConfig(package, firmwareConfig))
+            if (IsImuFirmwarePackage(package))
             {
-                AppendFriendlyFirmwareLine("当前选择与内置固件默认值一致，已跳过。进行配置写入。");
+                // IMU 固件只关心 IMU 引脚/频率，和电位器引脚无关
+                if (ShouldSkipPostFlashImuConfig(package))
+                {
+                    AppendFriendlyFirmwareLine("当前选择与内置 IMU 默认配置一致，已跳过配置写入。");
+                }
+                else
+                {
+                    SetFirmwareBusy(true, "正在写入 IMU 配置...");
+                    try
+                    {
+                        await ApplyImuConfigAfterFlashAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendFriendlyFirmwareLine($"写入 IMU 配置失败（固件本身已刷入）: {ex.Message}");
+                    }
+                }
+            }
+            else if (ShouldSkipPostFlashRuntimeConfig(package, firmwareConfig))
+            {
+                AppendFriendlyFirmwareLine("当前选择与内置固件默认值一致，已跳过配置写入。");
             }
             else
             {
@@ -2885,6 +3022,11 @@ public partial class MainWindow
     private void OnPacketReceived(string sourceIp, int[] raws, int mask, bool? trackingEnabled, int? joystickRawX, int? joystickRawY, bool? joystickPressed, int buttonFlags)
     {
         var nowUtc = DateTime.UtcNow;
+
+        if (!sourceIp.StartsWith("usb:", StringComparison.OrdinalIgnoreCase))
+        {
+            _lastUdpFrameUtc = nowUtc;   // 正在通过 Wi-Fi 收数据
+        }
         var side = ResolveSideForSourceIp(sourceIp);
         _physicalButtonFlags[side] = buttonFlags;
         UpdateRuntimeCache(side, raws, mask, trackingEnabled, joystickRawX, joystickRawY, joystickPressed, nowUtc);
@@ -3186,6 +3328,58 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>USB 串口来的一行数据：只处理 OFADC 帧。</summary>
+    private void OnUsbRuntimeLine(string portName, string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)
+            || !line.StartsWith("OFADC,", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!UdpRuntimeMonitor.TryParseAdcPacket(
+                line, out var raws, out var mask, out var trackingEnabled,
+                out var joystickRawX, out var joystickRawY, out var joystickPressed, out var buttonFlags))
+        {
+            return;
+        }
+
+        _lastUsbFrameUtc = DateTime.UtcNow;
+        OnPacketReceived("usb:" + portName, raws, mask, trackingEnabled,
+            joystickRawX, joystickRawY, joystickPressed, buttonFlags);
+    }
+
+    /// <summary>有 USB 在线设备时读串口数据；Wi-Fi 已经在供数据时不占用串口。</summary>
+    private void SyncUsbRuntimeReader()
+    {
+        var usbDevice = _vm.Devices.FirstOrDefault(item =>
+                            item.UsbConnected && !string.IsNullOrWhiteSpace(item.SerialPort))
+                        ?? _vm.Devices.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.SerialPort));
+
+        if (usbDevice is null)
+        {
+            _usbRuntimeReader.Stop();
+            return;
+        }
+
+        if (DateTime.UtcNow < _usbReaderResumeAfterUtc)
+        {
+            return;
+        }
+
+        // Wi-Fi 已经在供数据：立刻让出串口
+        if ((DateTime.UtcNow - _lastUdpFrameUtc).TotalSeconds < 2)
+        {
+            _usbRuntimeReader.Stop();
+            return;
+        }
+
+        if (!string.Equals(_usbRuntimeReader.CurrentPort, usbDevice.SerialPort, StringComparison.OrdinalIgnoreCase))
+        {
+            _usbRuntimeReader.Start(usbDevice.SerialPort);
+        }
+    }
+
     private void OnHeartbeatReceived(string sourceIp, SerialStatusDto status)
     {
         var nowUtc = DateTime.UtcNow;
@@ -3209,9 +3403,25 @@ public partial class MainWindow
 
     // 最后已知的芯片温度（按设备 Id），避免某次快照没带温度时界面闪成 "--"
     private readonly Dictionary<string, int> _lastChipTempById = new(StringComparer.OrdinalIgnoreCase);
+
+    // 本次 GUI 会话里连过的设备（用来区分"从没连过"和"连过又断开"）
+    private readonly HashSet<string> _sessionConnectedDeviceKeys = new(StringComparer.OrdinalIgnoreCase);
+
+    // USB 串口实时数据（设备没连 Wi-Fi 时用）
+    private readonly OpenFinger.Control.Core.UsbRuntimeReader _usbRuntimeReader = new();
+    private DateTime _lastUsbFrameUtc = DateTime.MinValue;
+    private DateTime _usbReaderResumeAfterUtc = DateTime.MinValue;
+    private DateTime _lastUdpFrameUtc = DateTime.MinValue;
     // 全局最后一次温度（任何路径收到都记录），用于兜底：Wi-Fi 在线但某条快照路径没带温度
     private int _lastChipTempOverall = int.MinValue;
     private DateTime _lastChipTempUtc = DateTime.MinValue;
+
+    /// <summary>临时让出串口给"写配置"这类一次性串口命令用，避免端口被 USB 读取器占着。</summary>
+    private void PauseUsbRuntimeReader(TimeSpan holdOff)
+    {
+        _usbRuntimeReader.Stop();
+        _usbReaderResumeAfterUtc = DateTime.UtcNow + holdOff;
+    }
 
     private async Task SendProvisionAsync(string wifiPassword)
     {
@@ -3242,6 +3452,9 @@ public partial class MainWindow
 
         var udpPort = int.TryParse(_vm.UdpPort, out var parsedUdp) ? parsedUdp : 39001;
         var adcMask = int.TryParse(_vm.AdcMask, out var parsedMask) ? parsedMask : 31;
+        // 写配置走串口命令：先放开端口，避免与 USB 数据读取冲突（否则报"被拒绝"）
+        PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));
+
         var command = OpenFingerWire.BuildProvisionCommand(_vm.Ssid, wifiPassword, hostIp, udpPort, adcMask, _vm.Role);
         // 记录到本机历史，下次配网可直接从下拉框选，不必再输密码。
         Core.WifiHistoryStore.Remember(_vm.Ssid, wifiPassword);
@@ -3249,6 +3462,7 @@ public partial class MainWindow
 
         if (IsSelectedUsbUsable())
         {
+            PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));   // 让出串口
             await OpenFingerWire.SendSerialCommandAsync(_vm.SelectedDevice.SerialPort, command);
         }
         else
@@ -3316,6 +3530,7 @@ public partial class MainWindow
         var transportLabel = GetSelectedCommandTransportLabel();
         if (IsSelectedUsbUsable())
         {
+            PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));   // 让出串口
             await OpenFingerWire.SendSerialCommandAsync(_vm.SelectedDevice.SerialPort, command);
         }
         else
@@ -3351,6 +3566,7 @@ public partial class MainWindow
         var transportLabel = GetSelectedCommandTransportLabel();
         if (IsSelectedUsbUsable())
         {
+            PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));   // 让出串口
             await OpenFingerWire.SendSerialCommandAsync(_vm.SelectedDevice.SerialPort, "OFIDENT");
         }
         else
@@ -3548,6 +3764,7 @@ public partial class MainWindow
         try
         {
             SetFirmwareBusy(true, "正在写入 IMU 配置...");
+            PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));   // 让出串口
             await OpenFingerWire.SendSerialCommandAsync(port, command);
             AppendFriendlyFirmwareLine(
                 $"IMU 配置已下发：SDA=[{_vm.FirmwareImuSdaList}] SCL=[{_vm.FirmwareImuSclList}] " +
@@ -3561,6 +3778,55 @@ public partial class MainWindow
         {
             SetFirmwareBusy(false, null);
         }
+    }
+
+    /// <summary>
+    /// IMU 固件刷写后的配置是否需要跳过：只看 IMU 引脚/频率是否等于包内默认值。
+    /// 之前这里错了——用 POT 的拇指/食指引脚去比较，IMU 刷写也会误判成"与默认一致"。
+    /// </summary>
+    private bool ShouldSkipPostFlashImuConfig(FirmwarePackageVm package)
+    {
+        try
+        {
+            var manifest = FirmwareCatalogService.LoadManifestOrThrow(package.ManifestPath);
+            var profile = manifest.DefaultProfile;
+            if (profile is null)
+            {
+                return false;
+            }
+
+            var current = ParseImuPinList(_vm.FirmwareImuSdaList);
+            var currentScl = ParseImuPinList(_vm.FirmwareImuSclList);
+
+            var sameSda = current.Count > 0 && current[0] == profile.ImuSdaPin;
+            var sameScl = currentScl.Count > 0 && currentScl[0] == profile.ImuSclPin;
+            var sameHz = profile.ImuHz <= 0 || profile.ImuHz == _vm.FirmwareImuHz;
+
+            return sameSda && sameScl && sameHz;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static List<int> ParseImuPinList(string? text)
+    {
+        var result = new List<int>();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return result;
+        }
+
+        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (int.TryParse(part, out var value))
+            {
+                result.Add(value);
+            }
+        }
+
+        return result;
     }
 
     private static bool ShouldSkipPostFlashRuntimeConfig(FirmwarePackageVm package, FirmwareConfig firmwareConfig)
@@ -3763,6 +4029,7 @@ public partial class MainWindow
     {
         // 状态页顶部的"当前状态为：手柄/手套"始终与共享配置保持一致（文案很便宜，不必等页面可见）。
         StatusPageView.SetHandRoleMode(ClaimHandRole);
+        SyncUsbRuntimeReader();
         var leftDevice = ResolveDeviceForSide("left");
         var rightDevice = ResolveDeviceForSide("right");
         var homeState = BuildHomeDashboardState(leftDevice, rightDevice);
@@ -3812,6 +4079,32 @@ public partial class MainWindow
         return $"{label} · {_vm.FirmwareReportRateHz} Hz";
     }
 
+    /// <summary>把固件版本显示成 POT_x.y.z / IMU_x.y.z。</summary>
+    internal static string FormatFirmwareVersion(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "-";
+        }
+
+        var value = raw.Trim();
+
+        if (value.Contains("imu", StringComparison.OrdinalIgnoreCase))
+        {
+            var number = value.Replace("-imu", string.Empty, StringComparison.OrdinalIgnoreCase)
+                              .Replace("imu", string.Empty, StringComparison.OrdinalIgnoreCase)
+                              .Replace("_", string.Empty)
+                              .Trim();
+            return string.IsNullOrWhiteSpace(number) ? "IMU" : $"IMU_{number}";
+        }
+
+        var potNumber = value.Replace("-pot", string.Empty, StringComparison.OrdinalIgnoreCase)
+                             .Replace("pot", string.Empty, StringComparison.OrdinalIgnoreCase)
+                             .Replace("_", string.Empty)
+                             .Trim();
+        return string.IsNullOrWhiteSpace(potNumber) ? "POT" : $"POT_{potNumber}";
+    }
+
     private string BuildDetectedFirmwareSummary()
     {
         if (_vm.SelectedDevice is null
@@ -3821,7 +4114,7 @@ public partial class MainWindow
             return "未选择设备";
         }
 
-        return $"{_vm.FirmwareDetectedTarget} · {_vm.FirmwareDetectedVersion} · {_vm.FirmwareDetectedReportRate}";
+        return $"{_vm.FirmwareDetectedTarget} · {FormatFirmwareVersion(_vm.FirmwareDetectedVersion)} · {_vm.FirmwareDetectedReportRate}";
     }
 
     private HomeDashboardState BuildHomeDashboardState(DeviceVm? leftDevice, DeviceVm? rightDevice)
@@ -3905,8 +4198,26 @@ public partial class MainWindow
         };
     }
 
+    private static string BuildSessionDeviceKey(string? mac, string? id)
+    {
+        var key = !string.IsNullOrWhiteSpace(mac) ? mac! : (id ?? string.Empty);
+        return key.Trim().ToUpperInvariant();
+    }
+
+    /// <summary>这台设备在本次 GUI 会话里是否连过。</summary>
+    private bool WasConnectedThisSession(DeviceVm device)
+    {
+        return _sessionConnectedDeviceKeys.Contains(BuildSessionDeviceKey(device.Mac, device.Id));
+    }
+
     private DeviceReadinessState BuildDeviceReadinessState(string title, DeviceVm? device)
     {
+        // 本次会话从没连过 → 一律显示"未连接"（不受历史保存记录影响）
+        if (device is not null && !WasConnectedThisSession(device) && !device.Online)
+        {
+            device = null;
+        }
+
         if (device is null)
         {
             return new DeviceReadinessState
@@ -3930,7 +4241,7 @@ public partial class MainWindow
 
         var firmware = string.IsNullOrWhiteSpace(device.FirmwareVersion)
             ? new StatusBadge("未识别", UiTone.Warning)
-            : new StatusBadge(device.FirmwareVersion, UiTone.Success);
+            : new StatusBadge(FormatFirmwareVersion(device.FirmwareVersion), UiTone.Success);
 
         var calibrationReady = IsCalibrationStateReady(device.CalibrationState);
         var calibration = calibrationReady
@@ -4418,10 +4729,36 @@ public partial class MainWindow
         }
 
         var message = payload["message"]?.GetValue<string>();
-        if (!string.IsNullOrWhiteSpace(message))
+        var friendly = TranslateToolMessage(message);
+        if (!string.IsNullOrWhiteSpace(friendly))
         {
-            AppendFriendlyFirmwareLine(message);
+            AppendFriendlyFirmwareLine(friendly);
         }
+    }
+
+    /// <summary>
+    /// 把固件工具返回的提示翻成中文；返回 null 表示这条不用显示
+    /// （例如刷写成功那条，界面上已经有"固件写入完成"了）。
+    /// </summary>
+    private static string? TranslateToolMessage(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return null;
+        }
+
+        var trimmed = message.Trim();
+        return trimmed.ToLowerInvariant() switch
+        {
+            "firmware package flashed" => null,
+            "固件包刷写完成" => null,
+            "firmware package flash failed" => "固件包刷写失败",
+            "device verified" => "设备已验证",
+            "ports listed" => "串口列表已刷新",
+            "firmware built" => "固件编译完成",
+            "firmware built and flashed" => "固件编译并刷写完成",
+            _ => trimmed
+        };
     }
 
     private FirmwarePackageVm? ResolveSelectedFirmwarePackage()
@@ -4449,7 +4786,13 @@ public partial class MainWindow
         }
 
         var preferredTarget = ResolveFirmwareTargetForDevice(_vm.SelectedDevice);
-        var match = _vm.FirmwarePackages.FirstOrDefault(item => string.Equals(item.Target, preferredTarget, StringComparison.OrdinalIgnoreCase))
+
+        // 目标固件的默认设置是 POT 固件
+        var match = _vm.FirmwarePackages.FirstOrDefault(item =>
+                        string.Equals(item.Target, preferredTarget, StringComparison.OrdinalIgnoreCase)
+                        && item.Id.Contains("-pot-", StringComparison.OrdinalIgnoreCase))
+            ?? _vm.FirmwarePackages.FirstOrDefault(item =>
+                        string.Equals(item.Target, preferredTarget, StringComparison.OrdinalIgnoreCase))
             ?? _vm.FirmwarePackages.FirstOrDefault(item => string.Equals(item.Id, _config.Firmware.LastPackageId, StringComparison.OrdinalIgnoreCase))
             ?? _vm.FirmwarePackages.FirstOrDefault();
         _vm.SelectedFirmwarePackage = match;
@@ -4787,6 +5130,14 @@ public partial class MainWindow
             return string.Equals(heartbeatStatus.Role, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right";
         }
 
+        if (sourceIp.StartsWith("usb:", StringComparison.OrdinalIgnoreCase))
+        {
+            var portName = sourceIp[4..];
+            var usbDevice = _vm.Devices.FirstOrDefault(item =>
+                string.Equals(item.SerialPort, portName, StringComparison.OrdinalIgnoreCase));
+            return string.Equals(usbDevice?.Role, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right";
+        }
+
         var matched = _config.Devices.FirstOrDefault(item => string.Equals(item.StaIp, sourceIp, StringComparison.OrdinalIgnoreCase));
         var role = matched?.SavedRole ?? matched?.PreferredRole ?? "right";
         return string.Equals(role, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right";
@@ -4811,6 +5162,7 @@ public partial class MainWindow
         _udpMonitor = new UdpRuntimeMonitor(port, forwardPort);
         _udpMonitor.PacketReceived += OnPacketReceived;
         _udpMonitor.HeartbeatReceived += OnHeartbeatReceived;
+        _usbRuntimeReader.LineReceived += OnUsbRuntimeLine;
         _udpMonitor.ImuReceived += OnImuReceived;
         _udpMonitor.QuatReceived += OnQuatReceived;
         _udpMonitor.QuatFrameReceived += OnQuatFrameReceived;
@@ -5147,6 +5499,7 @@ public partial class MainWindow
         {
             try
             {
+                PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));   // 让出串口
                 await OpenFingerWire.SendSerialCommandAsync(port, command);
                 return;
             }
@@ -5197,6 +5550,12 @@ public partial class MainWindow
             GetPhysicalButtonFlags("left"),
             GetPhysicalButtonFlags("right"));
         PreviewPageView?.UpdateHand(_vm.RightFingers);
+
+        // USB 直连提示：USB 端口能打开（正在读串口）且 Wi-Fi 没在传数据
+        var usbPortOpen = !string.IsNullOrWhiteSpace(_usbRuntimeReader.CurrentPort);
+        var wifiStreaming = (DateTime.UtcNow - _lastUdpFrameUtc).TotalSeconds < 2
+                            || _vm.Devices.Any(item => item.WifiActive);
+        CalibrationPageView?.SetUsbFallbackVisible(usbPortOpen && !wifiStreaming);
 
         int imuAx, imuAy, imuAz, imuGx, imuGy, imuGz;
         DateTime imuUtc;

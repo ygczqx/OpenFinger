@@ -182,7 +182,7 @@ public sealed class UdpRuntimeMonitor : IDisposable
         }
     }
 
-    private static bool TryParseAdcPacket(string text, out int[] raws, out int mask, out bool? trackingEnabled, out int? joystickRawX, out int? joystickRawY, out bool? joystickPressed, out int buttonFlags)
+    internal static bool TryParseAdcPacket(string text, out int[] raws, out int mask, out bool? trackingEnabled, out int? joystickRawX, out int? joystickRawY, out bool? joystickPressed, out int buttonFlags)
     {
         raws = [-1, -1, -1, -1, -1];
         mask = 0;

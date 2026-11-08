@@ -7,12 +7,14 @@ namespace OpenFinger.Control;
 /// <summary>IMU 固件专用对话框：总线参数 + 6 颗 IMU 各自的 I2C 引脚。</summary>
 public partial class ImuSetupDialog : Window
 {
+    private readonly int _reportRateHz;
     private readonly (ComboBox Sda, ComboBox Scl)[] _slots;
 
     public ImuSetupDialog(MainVm vm, string packageLabel)
     {
         InitializeComponent();
 
+        _reportRateHz = vm.FirmwareReportRateHz > 0 ? vm.FirmwareReportRateHz : 30;
         _slots = new[]
         {
             (HandSdaComboBox, HandSclComboBox),
@@ -26,10 +28,6 @@ public partial class ImuSetupDialog : Window
         PackageTextBlock.Text = string.IsNullOrWhiteSpace(packageLabel) ? "未选择固件" : packageLabel;
         PortTextBlock.Text = string.IsNullOrWhiteSpace(vm.FirmwarePort) ? "未选择串口" : vm.FirmwarePort;
 
-        var rates = new[] { 50, 100, 200 }
-            .Select(r => new Option { Value = r.ToString(), Label = $"{r} Hz" })
-            .ToList();
-        Bind(RateComboBox, rates, vm.FirmwareImuHz is 50 or 100 or 200 ? vm.FirmwareImuHz.ToString() : "50");
 
         var maps = new List<Option>
         {
@@ -51,9 +49,13 @@ public partial class ImuSetupDialog : Window
             Bind(_slots[i].Sda, pins, sdaList[i].ToString());
             Bind(_slots[i].Scl, pins, sclList[i].ToString());
         }
+
+        AttachPinConflictHandlers();
+        RefreshPinConflicts();
     }
 
-    public int ImuHz => SelectedInt(RateComboBox, 50);
+    /// <summary>上报频率统一由固件刷写页的「回报率」提供。</summary>
+    public int ImuHz => _reportRateHz;
 
     public string ImuMap => AxisMapComboBox.SelectedValue as string ?? "x,y,z";
 
@@ -61,6 +63,77 @@ public partial class ImuSetupDialog : Window
     public string ImuSdaList => string.Join(",", _slots.Select(slot => SelectedInt(slot.Sda, -1)));
 
     public string ImuSclList => string.Join(",", _slots.Select(slot => SelectedInt(slot.Scl, -1)));
+
+
+    /// <summary>给 6 路 SDA/SCL 下拉挂上冲突检测（选择一变就重新算）。</summary>
+    private void AttachPinConflictHandlers()
+    {
+        foreach (var slot in _slots)
+        {
+            slot.Sda.SelectionChanged += (_, _) => RefreshPinConflicts();
+            slot.Scl.SelectionChanged += (_, _) => RefreshPinConflicts();
+        }
+    }
+
+    /// <summary>
+    /// IMU 引脚冲突检测：同一个 GPIO 被两个位置用（或同一颗 IMU 的 SDA=SCL）就算冲突，
+    /// 冲突的下拉框套红色边框。共享/频率/轴映射不参与。
+    /// </summary>
+    private void RefreshPinConflicts()
+    {
+        var owners = new Dictionary<int, List<ComboBox>>();
+
+        void Add(ComboBox box)
+        {
+            var pin = SelectedInt(box, -1);
+            if (pin < 0)
+            {
+                return;
+            }
+
+            if (!owners.TryGetValue(pin, out var list))
+            {
+                list = new List<ComboBox>();
+                owners[pin] = list;
+            }
+
+            list.Add(box);
+        }
+
+        foreach (var slot in _slots)
+        {
+            Add(slot.Sda);
+            Add(slot.Scl);
+        }
+
+        var conflicting = new HashSet<ComboBox>();
+        foreach (var pair in owners)
+        {
+            if (pair.Value.Count > 1)
+            {
+                foreach (var box in pair.Value)
+                {
+                    conflicting.Add(box);
+                }
+            }
+        }
+
+        foreach (var slot in _slots)
+        {
+            SetConflictRing(slot.Sda, conflicting.Contains(slot.Sda));
+            SetConflictRing(slot.Scl, conflicting.Contains(slot.Scl));
+        }
+    }
+
+    /// <summary>显示/隐藏下拉框模板里的红色冲突边框。</summary>
+    private static void SetConflictRing(ComboBox comboBox, bool conflict)
+    {
+        comboBox.ApplyTemplate();
+        if (comboBox.Template?.FindName("ConflictRing", comboBox) is Border ring)
+        {
+            ring.Visibility = conflict ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
 
     private static void Bind(ComboBox box, IEnumerable<Option> options, string selected)
     {

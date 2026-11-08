@@ -3,7 +3,7 @@ namespace OpenFinger.Control;
 
 public static class OpenFingerVersion
 {
-    public const string Version = "0.3.7";
+    public const string Version = "0.3.5";
     public const int ProtocolVersion = 2;
-    public const string Display = "OpenFinger 0.3.7 / Protocol v2";
+    public const string Display = "OpenFinger 0.3.5 / Protocol v2";
 }
