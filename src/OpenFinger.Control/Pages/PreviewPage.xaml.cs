@@ -288,29 +288,23 @@ public partial class PreviewPage : UserControl
 
         // 用张开姿态的基向量把模型摆正：
         // 手掌横向 → 屏幕 X，指尖方向 → 屏幕 Y（朝上），掌背法线 → 屏幕 Z（朝向观察者）
-        // 用张开姿态的"手腕 → 中指指尖"方向算出整体旋转，把指尖精确转到正上方。
-        // 姿态数据换成驱动表以后，之前写死的 ±90° 不再适用。
-        var fingerDirection = HandPose.FingerDirection(right);
-        var targetUp = new Vector3D(0, 1, 0);
-        var axis = Vector3D.CrossProduct(fingerDirection, targetUp);
-        var dot = Vector3D.DotProduct(fingerDirection, targetUp);
+        // 基向量映射：掌心横向 → 屏幕 X，指尖方向 → 屏幕 Y（朝上），掌面法线 → 屏幕 Z（朝观察者）
+        var basis = HandPose.HandBasis(right);
+        var basisMatrix = new Matrix3D(
+            basis.X.X, basis.X.Y, basis.X.Z, 0,
+            basis.Y.X, basis.Y.Y, basis.Y.Z, 0,
+            basis.Z.X, basis.Z.Y, basis.Z.Z, 0,
+            0, 0, 0, 1);
 
         var transform = new Transform3DGroup();
-        if (axis.Length < 1e-6)
-        {
-            if (dot < 0)
-            {
-                transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), 180)));
-            }
-        }
-        else
-        {
-            axis.Normalize();
-            var angle = Math.Acos(Math.Clamp(dot, -1.0, 1.0)) * 180.0 / Math.PI;
-            transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(axis, angle)));
-        }
+        transform.Children.Add(new MatrixTransform3D(basisMatrix));
 
-        transform.Children.Add(new TranslateTransform3D(offsetX, 0, 0));
+        // 两只手绕原点旋转后腕部位置不同，这里统一把手腕移到同一高度
+        var rotated = transform.Transform(basis.Wrist);
+        transform.Children.Add(new TranslateTransform3D(
+            offsetX - rotated.X,
+            -rotated.Y,
+            -rotated.Z));
         group.Transform = transform;
 
         _sceneRoot.Children.Add(group);

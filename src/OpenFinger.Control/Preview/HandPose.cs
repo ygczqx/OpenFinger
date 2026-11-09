@@ -84,8 +84,11 @@ public static class HandPose
         return world;
     }
 
-    /// <summary>张开姿态下"手腕 → 中指指尖"的方向（模型空间），用于自动摆正手的朝向。</summary>
-    public static Vector3D FingerDirection(bool right)
+    /// <summary>
+    /// 张开姿态下的手掌基向量（模型空间）：
+    /// X = 小指掌骨指向食指掌骨（掌心横向），Y = 手腕指向中指指尖，Z = X × Y（掌面法线）。
+    /// </summary>
+    public static (Vector3D X, Vector3D Y, Vector3D Z, Point3D Wrist) HandBasis(bool right)
     {
         var local = Evaluate(right, Array.Empty<float>());
         var world = new Mat4[BoneCount];
@@ -105,20 +108,36 @@ public static class HandPose
                 : Mat4.Multiply(world[parent], localMatrices[bone]);
         }
 
-        var wrist = world[1];
-        var middleTip = world[14];
-        var direction = new Vector3D(
-            middleTip[0, 3] - wrist[0, 3],
-            middleTip[1, 3] - wrist[1, 3],
-            middleTip[2, 3] - wrist[2, 3]);
+        static Vector3D Position(Mat4 m) => new(m[0, 3], m[1, 3], m[2, 3]);
 
-        if (direction.Length < 1e-6)
+        var wrist = Position(world[1]);
+        var middleTip = Position(world[14]);
+        var indexMeta = Position(world[6]);
+        var pinkyMeta = Position(world[21]);
+
+        var y = middleTip - wrist;
+        var across = indexMeta - pinkyMeta;
+        if (y.Length < 1e-6)
         {
-            return new Vector3D(0, 1, 0);
+            y = new Vector3D(0, 1, 0);
         }
 
-        direction.Normalize();
-        return direction;
+        if (across.Length < 1e-6)
+        {
+            across = new Vector3D(1, 0, 0);
+        }
+
+        y.Normalize();
+        var x = across - (Vector3D.DotProduct(across, y) * y);
+        if (x.Length < 1e-6)
+        {
+            x = Vector3D.CrossProduct(y, new Vector3D(0, 0, 1));
+        }
+
+        x.Normalize();
+        var z = Vector3D.CrossProduct(x, y);
+        z.Normalize();
+        return (x, y, z, new Point3D(wrist.X, wrist.Y, wrist.Z));
     }
 
     public static Matrix3D ToMatrix(BonePose pose)
