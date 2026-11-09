@@ -286,13 +286,30 @@ public partial class PreviewPage : UserControl
         group.Children.Add(skeleton.Group);
         _skeletons.Add(skeleton);
 
-        // 目标：手背朝向观察者、指尖朝上（SteamVR Home 的默认视角）。
-        // 模型原生手心朝 ±X，绕 Y 轴左右各转 90° 把手心转向屏幕内侧，手背就朝向观察者。
+        // 用张开姿态的基向量把模型摆正：
+        // 手掌横向 → 屏幕 X，指尖方向 → 屏幕 Y（朝上），掌背法线 → 屏幕 Z（朝向观察者）
+        // 用张开姿态的"手腕 → 中指指尖"方向算出整体旋转，把指尖精确转到正上方。
+        // 姿态数据换成驱动表以后，之前写死的 ±90° 不再适用。
+        var fingerDirection = HandPose.FingerDirection(right);
+        var targetUp = new Vector3D(0, 1, 0);
+        var axis = Vector3D.CrossProduct(fingerDirection, targetUp);
+        var dot = Vector3D.DotProduct(fingerDirection, targetUp);
+
         var transform = new Transform3DGroup();
-        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), right ? 90 : -90)));
-        // 手背已经朝向观察者，但手指是横着的，再在屏幕平面内转回朝上
-        // 指尖朝上（不倾斜）
-        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), right ? 90 : -90)));
+        if (axis.Length < 1e-6)
+        {
+            if (dot < 0)
+            {
+                transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), 180)));
+            }
+        }
+        else
+        {
+            axis.Normalize();
+            var angle = Math.Acos(Math.Clamp(dot, -1.0, 1.0)) * 180.0 / Math.PI;
+            transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(axis, angle)));
+        }
+
         transform.Children.Add(new TranslateTransform3D(offsetX, 0, 0));
         group.Transform = transform;
 

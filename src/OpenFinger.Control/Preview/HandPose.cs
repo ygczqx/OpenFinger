@@ -84,6 +84,43 @@ public static class HandPose
         return world;
     }
 
+    /// <summary>张开姿态下"手腕 → 中指指尖"的方向（模型空间），用于自动摆正手的朝向。</summary>
+    public static Vector3D FingerDirection(bool right)
+    {
+        var local = Evaluate(right, Array.Empty<float>());
+        var world = new Mat4[BoneCount];
+        var localMatrices = new Mat4[BoneCount];
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            var q = local[bone].Rotation;
+            var p = local[bone].Position;
+            localMatrices[bone] = Mat4.FromQuaternionTranslation(q.X, q.Y, q.Z, q.W, p.X, p.Y, p.Z);
+        }
+
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            var parent = Parent[bone];
+            world[bone] = parent < 0
+                ? localMatrices[bone]
+                : Mat4.Multiply(world[parent], localMatrices[bone]);
+        }
+
+        var wrist = world[1];
+        var middleTip = world[14];
+        var direction = new Vector3D(
+            middleTip[0, 3] - wrist[0, 3],
+            middleTip[1, 3] - wrist[1, 3],
+            middleTip[2, 3] - wrist[2, 3]);
+
+        if (direction.Length < 1e-6)
+        {
+            return new Vector3D(0, 1, 0);
+        }
+
+        direction.Normalize();
+        return direction;
+    }
+
     public static Matrix3D ToMatrix(BonePose pose)
     {
         var q = pose.Rotation;
