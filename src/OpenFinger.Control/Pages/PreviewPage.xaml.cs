@@ -68,6 +68,12 @@ public partial class PreviewPage : UserControl
             return;
         }
 
+        // 默认显示驱动张开姿态的"伸直"手型；勾选后才跟随实时弯曲
+        if (FollowLiveToggle is null || FollowLiveToggle.IsChecked != true)
+        {
+            return;
+        }
+
         var now = DateTime.UtcNow;
         if ((now - _lastPoseUtc) < PoseInterval)
         {
@@ -276,6 +282,7 @@ public partial class PreviewPage : UserControl
         group.Children.Add(glove.GeometryModel);
 
         var skeleton = BuildSkeletonVisual(glove, glove.GeometryModel);
+        skeleton.Group.Transform = new ScaleTransform3D(0, 0, 0);   // 默认隐藏，勾选后再显示
         group.Children.Add(skeleton.Group);
         _skeletons.Add(skeleton);
 
