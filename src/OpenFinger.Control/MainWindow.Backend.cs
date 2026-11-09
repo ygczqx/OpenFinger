@@ -6364,6 +6364,7 @@ public partial class MainWindow
 
     public async Task UpdateSteamVrDriverAsync()
     {
+        PruneStaleOpenFingerDriverRegistrations();
         var snapshot = ReadSteamVrDriverSnapshot();
         if (!snapshot.RuntimeDetected || !snapshot.ToolAvailable)
         {
@@ -6403,6 +6404,7 @@ public partial class MainWindow
 
     public async Task RemoveSteamVrDriverAsync()
     {
+        var pruned = PruneStaleOpenFingerDriverRegistrations();
         var snapshot = ReadSteamVrDriverSnapshot();
         if (!snapshot.RuntimeDetected || !snapshot.ToolAvailable)
         {
@@ -6412,7 +6414,19 @@ public partial class MainWindow
 
         if (snapshot.RegisteredPaths.Count == 0)
         {
-            SetPinnedStatusLine("当前没有检测到已注册的 OpenFinger SteamVR 驱动。", 4);
+            SetPinnedStatusLine(
+                pruned > 0
+                    ? $"已清理 {pruned} 条指向不存在目录的旧驱动注册。"
+                    : "当前没有检测到已注册的 OpenFinger SteamVR 驱动。",
+                pruned > 0 ? 6 : 4);
+
+            if (pruned > 0)
+            {
+                // 先刷新快照字段，否则界面仍按旧的“已注册”状态渲染
+                _steamVrDriverSnapshot = ReadSteamVrDriverSnapshot();
+                RefreshUiFromState();
+            }
+
             return;
         }
 
@@ -6689,6 +6703,60 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// 清掉 external_drivers 里指向已不存在目录的 OpenFinger 残留注册。
+    /// vrpathreg removedriver 对不存在的路径是空操作，只能直接改 openvrpaths.vrpath。
+    /// </summary>
+    private static int PruneStaleOpenFingerDriverRegistrations()
+    {
+        try
+        {
+            var path = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "openvr",
+                "openvrpaths.vrpath");
+            if (!File.Exists(path))
+            {
+                return 0;
+            }
+
+            var root = JsonNode.Parse(File.ReadAllText(path))?.AsObject();
+            if (root?["external_drivers"] is not JsonArray drivers)
+            {
+                return 0;
+            }
+
+            var removed = 0;
+            for (var i = drivers.Count - 1; i >= 0; i--)
+            {
+                var value = drivers[i]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(value) || Directory.Exists(value))
+                {
+                    continue;
+                }
+
+                if (!IsOpenFingerDriverPath(value))
+                {
+                    continue;
+                }
+
+                drivers.RemoveAt(i);
+                removed++;
+            }
+
+            if (removed > 0)
+            {
+                File.WriteAllText(path, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
+
+            return removed;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     private static IReadOnlyList<string> ReadRegisteredExternalDrivers()
     {
         return TryReadOpenVrPaths().ExternalDrivers;
@@ -6718,7 +6786,18 @@ public partial class MainWindow
         var manifestPath = Path.Combine(normalized, "driver.vrdrivermanifest");
         if (!File.Exists(manifestPath))
         {
-            return normalized.EndsWith($"{Path.DirectorySeparatorChar}openfinger", StringComparison.OrdinalIgnoreCase);
+            // 目录已被删除的残留注册只能靠路径名判断：
+            // 源码树/旧包布局是 ...\openfinger，便携版/安装器布局是 ...\Driver
+            if (normalized.EndsWith($"{Path.DirectorySeparatorChar}openfinger", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // 便携版/安装器布局是 ...\Driver：目录已不存在时只能靠名字判断，
+            // 目录还在则要求路径里带 openfinger，避免误伤别的驱动。
+            return normalized.EndsWith($"{Path.DirectorySeparatorChar}Driver", StringComparison.OrdinalIgnoreCase)
+                && (!Directory.Exists(normalized)
+                    || normalized.Contains("openfinger", StringComparison.OrdinalIgnoreCase));
         }
 
         try
@@ -6729,7 +6808,9 @@ public partial class MainWindow
         }
         catch
         {
-            return normalized.EndsWith($"{Path.DirectorySeparatorChar}openfinger", StringComparison.OrdinalIgnoreCase);
+            return normalized.EndsWith($"{Path.DirectorySeparatorChar}openfinger", StringComparison.OrdinalIgnoreCase)
+                || (normalized.EndsWith($"{Path.DirectorySeparatorChar}Driver", StringComparison.OrdinalIgnoreCase)
+                    && normalized.Contains("openfinger", StringComparison.OrdinalIgnoreCase));
         }
     }
 
