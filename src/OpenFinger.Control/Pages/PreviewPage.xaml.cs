@@ -289,7 +289,8 @@ public partial class PreviewPage : UserControl
         // 用张开姿态的基向量把模型摆正：
         // 手掌横向 → 屏幕 X，指尖方向 → 屏幕 Y（朝上），掌背法线 → 屏幕 Z（朝向观察者）
         // 基向量映射：掌心横向 → 屏幕 X，指尖方向 → 屏幕 Y（朝上），掌面法线 → 屏幕 Z（朝观察者）
-        var basis = HandPose.HandBasis(right);
+        // 基向量取模型空间（glove.FrameBasis），和网格坐标一致
+        var basis = glove.FrameBasis;
         var basisMatrix = new Matrix3D(
             basis.X.X, basis.X.Y, basis.X.Z, 0,
             basis.Y.X, basis.Y.Y, basis.Y.Z, 0,
