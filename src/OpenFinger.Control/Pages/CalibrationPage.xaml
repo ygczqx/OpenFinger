@@ -54,7 +54,7 @@
                 </StackPanel>
             </Grid>
 
-            <Border x:Name="AdvancedModeBanner"
+            <Border x:Name="ProModeBanner"
                     Background="{DynamicResource BrushInfoBg}"
                     BorderBrush="{DynamicResource BrushInfoBorder}"
                     BorderThickness="1"
@@ -62,7 +62,7 @@
                     Padding="14,12"
                     Margin="0,0,0,24"
                     Visibility="Collapsed">
-                <TextBlock Text="高级模式已开启：当前会显示原始输入、校准区间和算法微调。"
+                <TextBlock Text="专业模式已开启：当前会显示原始输入、校准区间和算法微调。"
                            Foreground="{DynamicResource BrushInfoText}"
                            TextWrapping="Wrap" />
             </Border>

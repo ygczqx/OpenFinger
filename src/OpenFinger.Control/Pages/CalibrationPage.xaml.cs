@@ -40,7 +40,7 @@ public partial class CalibrationPage : UserControl
         _hapticDebounce.Tick += OnHapticDebounceTick;
         InitializeComponent();
         InitializeJoystickSelectors();
-        ApplyAdvancedMode(false);
+        ApplyProMode(false);
         SetRealtimeExpanded(true);
         UpdateTuningLabels();
     }
@@ -115,7 +115,7 @@ public partial class CalibrationPage : UserControl
         GetOwnerWindow()?.ApplyHapticSettings(duty, pulse, testBuzz: true);
     }
 
-    public void SetAdvancedMode(bool enabled)
+    public void SetProMode(bool enabled)
     {
         _suppressProModeToggle = true;
         try
@@ -130,7 +130,7 @@ public partial class CalibrationPage : UserControl
             _suppressProModeToggle = false;
         }
 
-        ApplyAdvancedMode(enabled);
+        ApplyProMode(enabled);
     }
 
     public void ApplyJoystickSettings(JoystickSettingsConfig settings)
@@ -406,7 +406,7 @@ public partial class CalibrationPage : UserControl
         activeRing.Opacity = joystick.SwitchPressed == true ? 0.92 : 0.7;
     }
 
-    private void ApplyAdvancedMode(bool enabled)
+    private void ApplyProMode(bool enabled)
     {
         if (NormalTuningPanel == null || ProTuningPanel == null)
         {
@@ -415,9 +415,9 @@ public partial class CalibrationPage : UserControl
 
         NormalTuningPanel.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
         ProTuningPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        if (AdvancedModeBanner != null)
+        if (ProModeBanner != null)
         {
-            AdvancedModeBanner.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            ProModeBanner.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         }
 
         foreach (var card in new[]
@@ -489,7 +489,10 @@ public partial class CalibrationPage : UserControl
             return;
         }
 
-        ApplyAdvancedMode(ProModeToggle.IsChecked == true);
+        var enabled = ProModeToggle.IsChecked == true;
+        ApplyProMode(enabled);
+        // 专业模式现在是全局开关：同步到固件页（原始日志）并持久化
+        GetOwnerWindow()?.SetProMode(enabled);
     }
 
     private async void OnCalibrateLeftClick(object sender, RoutedEventArgs e)

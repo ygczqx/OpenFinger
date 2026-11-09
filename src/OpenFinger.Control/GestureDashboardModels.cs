@@ -2,7 +2,7 @@ namespace OpenFinger.Control;
 
 public sealed class GestureDashboardState
 {
-    public bool ShowAdvanced { get; init; }
+    public bool ProMode { get; init; }
     public GestureHandDashboardState Left { get; init; } = new() { Side = "left", Title = "左手" };
     public GestureHandDashboardState Right { get; init; } = new() { Side = "right", Title = "右手" };
 }

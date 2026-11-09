@@ -199,12 +199,6 @@
                               SelectedValuePath="Value"
                               SelectionChanged="OnThemeModeChanged" />
 
-                    <CheckBox x:Name="ShowAdvancedCheckBox"
-                              Style="{StaticResource AppCheckBoxStyle}"
-                              Margin="0,14,0,0"
-                              Content="默认开启高级模式"
-                              Checked="OnShowAdvancedChanged"
-                              Unchecked="OnShowAdvancedChanged" />
                 </StackPanel>
             </Border>
 

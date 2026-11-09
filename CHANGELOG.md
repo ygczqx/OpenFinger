@@ -13,6 +13,13 @@ IMU 手套（6 颗 BMI160）：
 - 输出平滑自适应：静止 60 ms、快速变化 12 ms；curl/splay 加小死区。
 - IMU 页面显示驱动实际收到的 curl/splay、静止标记和每根手指的校准角度。
 
+状态页：
+
+- OpenFingerKit 卡片新增「AddCon」开关（手指增量模式）：开启后只向 SteamVR 提供
+  手指骨架、不转发手柄按键，类似 Shiftall AddCon 的叠加方式；开关状态存在 SteamVR 的
+  `driver_openfinger/forward_controller_inputs`，重启 GUI 后保持。AddCon 开启期间点
+  「启动 OpenFingerKit」不会启动桥接，会提示先关闭 AddCon。
+
 预览页：
 
 - 骨架改为驱动当前的 Valve Index 参考骨架（31 骨），姿态表由

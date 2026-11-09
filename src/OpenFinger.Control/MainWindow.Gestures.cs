@@ -415,7 +415,7 @@ public partial class MainWindow
     {
         return new GestureDashboardState
         {
-            ShowAdvanced = _vm.ShowAdvanced,
+            ProMode = _vm.ProMode,
             Left = BuildGestureHandDashboardState("left", "左手"),
             Right = BuildGestureHandDashboardState("right", "右手")
         };
@@ -465,7 +465,7 @@ public partial class MainWindow
         var (fingerA, fingerB) = ResolveGestureFingers(combo.Key, binding);
         var calibrated = IsGestureCalibrationValid(combo.Key, binding, out _, out _);
         var stateKind = ResolveGestureStateKind(hand.Enabled, binding, runtime, calibrated);
-        var status = BuildGestureStatusText(side, combo.Key, hand.Enabled, binding, runtime, calibrated, _vm.ShowAdvanced);
+        var status = BuildGestureStatusText(side, combo.Key, hand.Enabled, binding, runtime, calibrated, _vm.ProMode);
         return new GestureRowState
         {
             Side = side,
@@ -488,7 +488,7 @@ public partial class MainWindow
             StatusText = status,
             StateKind = stateKind,
             StateLabel = BuildGestureStateLabel(side, binding, runtime, stateKind, calibrated),
-            AdvancedText = _vm.ShowAdvanced ? BuildGestureAdvancedText(runtime, binding) : string.Empty
+            AdvancedText = _vm.ProMode ? BuildGestureAdvancedText(runtime, binding) : string.Empty
         };
     }
 
@@ -499,7 +499,7 @@ public partial class MainWindow
         GestureBindingConfig binding,
         GestureRuntimeLatchState runtime,
         bool calibrated,
-        bool showAdvanced)
+        bool showProMode)
     {
         if (!handEnabled)
         {
@@ -523,7 +523,7 @@ public partial class MainWindow
                 : "这个组合还没有校准，点右侧的「开始校准」记录这两根手指的捏合动作。";
         }
 
-        if (!showAdvanced)
+        if (!showProMode)
         {
             return runtime.Active
                 ? $"当前正在触发 {GestureButtonCatalog.GetLabel(side, binding.MappedButton)}。"

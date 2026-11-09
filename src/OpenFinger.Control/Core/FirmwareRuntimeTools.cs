@@ -240,7 +240,9 @@ public static class OpenFingerWire
                     continue;
                 }
 
-                if (!line.StartsWith("OFSTATUS ", StringComparison.OrdinalIgnoreCase))
+                // 允许 OFSTATUS 出现在行中间（数据帧可能和回复粘在同一行）
+                var statusIndex = line.IndexOf("OFSTATUS", StringComparison.OrdinalIgnoreCase);
+                if (statusIndex < 0)
                 {
                     continue;
                 }
@@ -248,7 +250,7 @@ public static class OpenFingerWire
                 // 打开串口时 DTR/RTS 会让芯片复位。复位窗口内发出的第一条命令可能被回显一次，
                 // 于是收到的是 "OFSTATUS OFSTATUS {json}"；ESP-ROM 横幅之类的噪声也可能并进同一行。
                 // JSON 负载一定从第一个 '{' 开始，因此不要按固定长度切前缀。
-                var payloadStart = line.IndexOf('{');
+                var payloadStart = line.IndexOf('{', statusIndex);
                 if (payloadStart < 0)
                 {
                     continue;

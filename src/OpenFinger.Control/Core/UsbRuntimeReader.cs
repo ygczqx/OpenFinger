@@ -140,6 +140,21 @@ public sealed class UsbRuntimeReader : IDisposable
             }
             catch
             {
+                // 设备被拔掉/端口失效：把状态清干净，让上层能重新打开（可能在新的 COM 口）
+                lock (_gate)
+                {
+                    _running = false;
+                    _portName = string.Empty;
+                }
+
+                try
+                {
+                    port.Dispose();
+                }
+                catch
+                {
+                }
+
                 return;
             }
         }

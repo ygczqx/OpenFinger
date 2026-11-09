@@ -94,7 +94,7 @@ public partial class HandCalibrationDialog : Window
         ResultItemsControl.ItemsSource = _entries;
         TitleText.Text = side == "left" ? "左手校准" : "右手校准";
         SubtitleText.Text = $"按提示完成{(side == "left" ? "左手" : "右手")}每根启用手指的伸直和弯曲记录。";
-        ApplyAdvancedMode(false);
+        ApplyProMode(false);
 
         if (_entries.Count == 0)
         {
@@ -380,10 +380,10 @@ public partial class HandCalibrationDialog : Window
 
     private void OnAdvancedModeChanged(object sender, RoutedEventArgs e)
     {
-        ApplyAdvancedMode(AdvancedModeToggle.IsChecked == true);
+        ApplyProMode(AdvancedModeToggle.IsChecked == true);
     }
 
-    private void ApplyAdvancedMode(bool enabled)
+    private void ApplyProMode(bool enabled)
     {
         // Advanced mode now only reveals detailed values inside the result list.
     }

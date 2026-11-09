@@ -12,7 +12,7 @@ public partial class FirmwarePage : UserControl
     {
         FirmwareCatalogStatusText.Text = state.CatalogStatus;
         CurrentFirmwareField.Value = state.CurrentFirmwareText;
-        SetAdvancedMode(state.ShowAdvanced);
+        SetProMode(state.ProMode);
         SetProgressState(state.Busy, state.ProgressText);
     }
 
@@ -45,9 +45,9 @@ public partial class FirmwarePage : UserControl
         }
     }
 
-    public void SetAdvancedMode(bool enabled)
+    public void SetProMode(bool enabled)
     {
-        AdvancedOptionsPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        // 高级覆写卡片已删除，这里只保留"原始刷写日志"的显隐
         RawLogPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
     }
 

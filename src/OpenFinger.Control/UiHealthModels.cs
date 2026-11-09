@@ -52,7 +52,7 @@ public sealed class DiagnosticsDashboardState
     public string DriverDetail { get; init; } = string.Empty;
     public string FriendlyLog { get; init; } = string.Empty;
     public string RawLog { get; init; } = string.Empty;
-    public bool ShowAdvanced { get; init; }
+    public bool ProMode { get; init; }
     public ControllerStyleDashboardState ControllerStyle { get; init; } = new();
 }
 
@@ -73,12 +73,12 @@ public sealed class FirmwareDashboardState
     public string BootHint { get; init; } = string.Empty;
     public string ProgressText { get; init; } = "等待开始";
     public bool Busy { get; init; }
-    public bool ShowAdvanced { get; init; }
+    public bool ProMode { get; init; }
 }
 
 public sealed class SettingsDashboardState
 {
-    public bool ShowAdvanced { get; init; }
+    public bool ProMode { get; init; }
     public string ThemeMode { get; init; } = UiThemeCatalog.Light;
     public string CloseButtonAction { get; init; } = UiCloseActionCatalog.Ask;
     public string TrayVisibility { get; init; } = UiTrayVisibilityCatalog.BackgroundOnly;

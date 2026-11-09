@@ -72,7 +72,7 @@ public sealed class MainVm : ObservableObject
     private int _firmwareJoystickSwPin = -1;
     private int _firmwareBatteryAdcPin = -1;
     private int _firmwareBatteryChargePin = -1;
-    private bool _showAdvanced;
+    private bool _proMode;
 
     public ObservableCollection<DeviceVm> Devices { get; } = new();
     public ObservableCollection<FingerRuntimeVm> LeftFingers { get; } = new();
@@ -148,7 +148,7 @@ public sealed class MainVm : ObservableObject
     public string FirmwareImuMap { get; set; } = "x,y,z";
     public string FirmwareImuSdaList { get; set; } = "-1,-1,-1,-1,-1,-1";
     public string FirmwareImuSclList { get; set; } = "-1,-1,-1,-1,-1,-1";
-    public bool ShowAdvanced { get => _showAdvanced; set => SetProperty(ref _showAdvanced, value); }
+    public bool ProMode { get => _proMode; set => SetProperty(ref _proMode, value); }
 }
 
 public sealed class DeviceVm : ObservableObject
@@ -220,6 +220,14 @@ public sealed class DeviceVm : ObservableObject
     public bool UsbConnected { get => _usbConnected; set => SetProperty(ref _usbConnected, value); }
     public bool WifiConnected { get => _wifiConnected; set => SetProperty(ref _wifiConnected, value); }
     public bool WifiActive { get => _wifiActive; set => SetProperty(ref _wifiActive, value); }
+
+    /// <summary>最近有没有从 USB 串口收到实时数据帧。</summary>
+    public bool UsbActive { get => _usbActive; set => SetProperty(ref _usbActive, value); }
+
+    private bool _usbActive;
+
+    /// <summary>最近一次收到实时数据（UDP 或 USB）的时间，用于迟滞判断。</summary>
+    public DateTime LastFrameUtc { get; set; } = DateTime.MinValue;
     public int UdpPort { get => _udpPort; set => SetProperty(ref _udpPort, value); }
     public int AdcMask { get => _adcMask; set => SetProperty(ref _adcMask, value); }
     public string BoardTarget { get => _boardTarget; set => SetProperty(ref _boardTarget, value); }

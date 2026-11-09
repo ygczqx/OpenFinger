@@ -828,8 +828,12 @@ static String statusJson() {
 }
 
 static void printSerialStatus() {
+  // 没连 Wi-Fi 时串口一直在刷 OFADC 帧，回复前先补一个换行，
+  // 保证 "OFSTATUS {...}" 自己独占一行（否则会和数据帧粘在一起，主机解析不到）。
+  Serial.print("\r\n");
   Serial.print("OFSTATUS ");
   Serial.println(statusJson());
+  Serial.flush();
 }
 
 static void setStatus(const String& state, const String& message = "") {

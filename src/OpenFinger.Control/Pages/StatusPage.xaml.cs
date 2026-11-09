@@ -2,7 +2,6 @@ namespace OpenFinger.Control.Pages;
 
 public partial class StatusPage : UserControl
 {
-    private bool _suppressAdvancedToggle;
     private bool _suppressControllerStyleEvents;
     private bool _driverInstalled;
 
@@ -39,19 +38,13 @@ public partial class StatusPage : UserControl
         UpdateControllerStyleEditors(state.ControllerStyle);
     }
 
-    public void SetAdvancedMode(bool enabled)
+    /// <summary>高级面板已改为常显（日志/进程/驱动/报文始终可见），这里保留接口不再隐藏。</summary>
+    public void SetProMode(bool enabled)
     {
-        _suppressAdvancedToggle = true;
-        try
+        if (AdvancedPanel is not null)
         {
-            AdvancedModeToggle.IsChecked = enabled;
+            AdvancedPanel.Visibility = Visibility.Visible;
         }
-        finally
-        {
-            _suppressAdvancedToggle = false;
-        }
-
-        AdvancedPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>
@@ -96,16 +89,6 @@ public partial class StatusPage : UserControl
         }
     }
 
-    private void OnAdvancedModeChanged(object sender, RoutedEventArgs e)
-    {
-        if (_suppressAdvancedToggle)
-        {
-            return;
-        }
-
-        GetOwnerWindow()?.SetAdvancedMode(AdvancedModeToggle.IsChecked == true);
-    }
-
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
         var owner = GetOwnerWindow();
@@ -139,6 +122,24 @@ public partial class StatusPage : UserControl
         if (owner is not null)
         {
             await owner.ToggleBridgeAsync();
+        }
+    }
+
+    /// <summary>AddCon（手指增量）模式的开关外观。</summary>
+    public void SetAddConMode(bool enabled)
+    {
+        AddConButton.Content = enabled ? "AddCon · 开" : "AddCon";
+        AddConButton.ToolTip = enabled
+            ? "手指增量模式已开启：只提供手指骨架，不转发手柄按键；点一下恢复桥接"
+            : "手指增量模式：只向 SteamVR 提供手指骨架，不转发手柄按键（类似 Shiftall AddCon 的叠加方式）";
+    }
+
+    private async void OnToggleAddConClick(object sender, RoutedEventArgs e)
+    {
+        var owner = GetOwnerWindow();
+        if (owner is not null)
+        {
+            await owner.ToggleAddConModeAsync();
         }
     }
 

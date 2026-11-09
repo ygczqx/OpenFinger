@@ -39,8 +39,8 @@ public partial class MainWindow
     private static readonly TimeSpan ProcessStatusRefreshInterval = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan PortInventoryCacheTtl = TimeSpan.FromMilliseconds(1200);
     private static readonly TimeSpan FirmwarePortReadyTimeout = TimeSpan.FromSeconds(18);
-    private static readonly TimeSpan FullDeviceRefreshWhileRuntimeActive = TimeSpan.FromSeconds(18);
-    private static readonly TimeSpan VisiblePageRefreshWhileRuntimeActive = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan FullDeviceRefreshWhileRuntimeActive = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan VisiblePageRefreshWhileRuntimeActive = TimeSpan.FromSeconds(1);
     private const int MaxServiceLogLines = 160;
     private const int MaxRuntimeLogLines = 120;
     private static readonly string[] FingerNames = ["thumb", "index", "middle", "ring", "pinky"];
@@ -275,6 +275,9 @@ public partial class MainWindow
         _vm.PropertyChanged += ViewModel_PropertyChanged;
         _refreshTimer.Tick += async (_, _) => await RefreshDevicesAsync();
 
+        // USB 数据订阅只挂一次（以前挂在 StartUdpMonitor 里，UDP 重启会重复订阅，一帧被处理多次）
+        _usbRuntimeReader.LineReceived += OnUsbRuntimeLine;
+
         // 启动时就把内置的 espflash 解包好（用户只拷 exe / 杀软删了 FirmwareTools 也能刷写）
         _ = System.Threading.Tasks.Task.Run(() =>
         {
@@ -293,7 +296,7 @@ public partial class MainWindow
         Closed += MainWindow_Closed;
 
         SyncUdpMonitorMode();
-        SetAdvancedMode(_config.Ui.ShowAdvanced);
+        SetProMode(_config.Ui.ProMode);
         RefreshUiFromState();
     }
 
@@ -586,6 +589,8 @@ public partial class MainWindow
     }
 
     private bool? _claimHandRole;
+    private bool? _addConMode;
+    private bool _kitRunningBeforeAddCon;
 
     /// <summary>
     /// 共享配置（openfinger_config.json）里 steamvr.claim_hand_role 的当前值。
@@ -681,6 +686,13 @@ public partial class MainWindow
     {
         try
         {
+            if (AddConMode)
+            {
+                SetPinnedStatusLine("AddCon 模式开启中：只提供手指骨架，不启动手柄按键转发。要桥接手柄请先关闭 AddCon。", 6);
+                RefreshUiFromState();
+                return;
+            }
+
             // 手动启动 OpenFingerKit 才打开控制器按键转发，和"启动 SteamVR"彻底解耦。
             var notes = new List<string>();
             if (TrySetSteamVrForwardControllerInputs(true, out var forwardMessage)
@@ -1341,14 +1353,14 @@ public partial class MainWindow
         }
     }
 
-    public void SetAdvancedMode(bool enabled)
+    public void SetProMode(bool enabled)
     {
-        _vm.ShowAdvanced = enabled;
-        _config.Ui.ShowAdvanced = enabled;
+        _vm.ProMode = enabled;
+        _config.Ui.ProMode = enabled;
         _configStore.Save(_config);
-        FirmwarePageView.SetAdvancedMode(enabled);
-        StatusPageView.SetAdvancedMode(enabled);
-        StatusPageView.SetAdvancedMode(enabled);
+        FirmwarePageView.SetProMode(enabled);
+        StatusPageView.SetProMode(enabled);
+        StatusPageView.SetProMode(enabled);
         RefreshUiFromState();
     }
 
@@ -1717,7 +1729,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task RefreshDevicesAsync(bool ignoreFirmwareBusy = false, bool forceSerialProbe = false)
+    private async Task RefreshDevicesAsync(bool ignoreFirmwareBusy = false, bool forceSerialProbe = false, string? forceProbePort = null)
     {
         if (_refreshDevicesBusy)
         {
@@ -1743,14 +1755,17 @@ public partial class MainWindow
                 : null;
             var availablePorts = await GetAvailablePortsSnapshotAsync(nowUtc, forceSerialProbe);
             var hasRecentRuntimeData = HasRecentRuntimeData(nowUtc);
-            if (ShouldDeferFullDeviceRefresh(nowUtc, forceSerialProbe, hasRecentRuntimeData))
+            if (ShouldDeferFullDeviceRefresh(nowUtc, forceSerialProbe || !string.IsNullOrWhiteSpace(forceProbePort), hasRecentRuntimeData))
             {
                 return;
             }
 
-            var shouldProbeSerialNow = forceSerialProbe
-                || _lastSerialProbeUtc == DateTime.MinValue
-                || (!hasRecentRuntimeData && (nowUtc - _lastSerialProbeUtc) >= SerialProbeInterval);
+            // 指定了单个端口（如刚刷完的那台设备）时只强探它，其它端口仍走缓存
+            var probeOnlyPort = !string.IsNullOrWhiteSpace(forceProbePort);
+            var shouldProbeSerialNow = !probeOnlyPort
+                && (forceSerialProbe
+                    || _lastSerialProbeUtc == DateTime.MinValue
+                    || (!hasRecentRuntimeData && (nowUtc - _lastSerialProbeUtc) >= SerialProbeInterval));
 
             if (shouldProbeSerialNow)
             {
@@ -1764,7 +1779,13 @@ public partial class MainWindow
             var portProbeResults = availablePorts.Count == 0
                 ? Array.Empty<SerialProbeResult>()
                 : await Task.WhenAll(availablePorts.Select(port =>
-                    ProbeSerialPortAsync(port, shouldProbeSerialNow, nowUtc, serialCacheSnapshot, serialSeenSnapshot)));
+                    ProbeSerialPortAsync(
+                        port,
+                        shouldProbeSerialNow
+                        || (probeOnlyPort && string.Equals(port, forceProbePort, StringComparison.OrdinalIgnoreCase)),
+                        nowUtc,
+                        serialCacheSnapshot,
+                        serialSeenSnapshot)));
 
             if (processTask is not null)
             {
@@ -2950,7 +2971,7 @@ public partial class MainWindow
                 // IMU 固件只关心 IMU 引脚/频率，和电位器引脚无关
                 if (ShouldSkipPostFlashImuConfig(package))
                 {
-                    AppendFriendlyFirmwareLine("当前选择与内置 IMU 默认配置一致，已跳过配置写入。");
+                    AppendFriendlyFirmwareLine("当前选择与内置 IMU 默认配置一致，已跳过。进行配置写入");
                 }
                 else
                 {
@@ -2965,9 +2986,10 @@ public partial class MainWindow
                     }
                 }
             }
-            else if (ShouldSkipPostFlashRuntimeConfig(package, firmwareConfig))
+            else if (ShouldSkipPostFlashRuntimeConfig(package, firmwareConfig)
+                     && DeviceMatchesSelectedReportRate(firmwareConfig.ReportRateHz))
             {
-                AppendFriendlyFirmwareLine("当前选择与内置固件默认值一致，已跳过配置写入。");
+                AppendFriendlyFirmwareLine("当前选择与内置固件默认值一致，已跳过。进行配置写入");
             }
             else
             {
@@ -2992,7 +3014,8 @@ public partial class MainWindow
             }
 
             UpdateFirmwareDetectionFromToolPayload(verifyPayload);
-            await RefreshDevicesAsync(ignoreFirmwareBusy: true, forceSerialProbe: true);
+            // 只探刚刷写的这个串口，避免把所有无关 COM 口都等一遍超时（原来 ~5 秒）
+            await RefreshDevicesAsync(ignoreFirmwareBusy: true, forceSerialProbe: false, forceProbePort: _vm.FirmwarePort);
             SetPinnedStatusLine($"刷写完成：{BuildDetectedFirmwareSummary()}", 6);
             AppendFriendlyFirmwareLine($"刷写完成：{BuildDetectedFirmwareSummary()}");
             MaybeShowTrayNotification("OpenFinger 刷写完成", BuildDetectedFirmwareSummary(), ClientNotificationKind.Flash, Forms.ToolTipIcon.Info);
@@ -3352,13 +3375,25 @@ public partial class MainWindow
     /// <summary>有 USB 在线设备时读串口数据；Wi-Fi 已经在供数据时不占用串口。</summary>
     private void SyncUsbRuntimeReader()
     {
-        var usbDevice = _vm.Devices.FirstOrDefault(item =>
-                            item.UsbConnected && !string.IsNullOrWhiteSpace(item.SerialPort))
-                        ?? _vm.Devices.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.SerialPort));
+        // 设备拔插后 COM 口可能变号：只用"当前确实存在"的串口
+        var livePorts = System.IO.Ports.SerialPort.GetPortNames();
+        var candidate = _vm.Devices
+            .Where(item => !string.IsNullOrWhiteSpace(item.SerialPort))
+            .OrderByDescending(item => item.UsbConnected)
+            .Select(item => item.SerialPort)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(port => livePorts.Contains(port, StringComparer.OrdinalIgnoreCase));
 
-        if (usbDevice is null)
+        var currentPort = _usbRuntimeReader.CurrentPort;
+
+        if (candidate is null)
         {
-            _usbRuntimeReader.Stop();
+            // 记录里的串口已经不存在（比如拔掉了）：先关掉，等新口出现
+            if (!string.IsNullOrWhiteSpace(currentPort) && !livePorts.Contains(currentPort, StringComparer.OrdinalIgnoreCase))
+            {
+                _usbRuntimeReader.Stop();
+            }
+
             return;
         }
 
@@ -3374,9 +3409,19 @@ public partial class MainWindow
             return;
         }
 
-        if (!string.Equals(_usbRuntimeReader.CurrentPort, usbDevice.SerialPort, StringComparison.OrdinalIgnoreCase))
+        // 看门狗：端口开着但 3 秒没有任何 USB 帧 → 关掉重开（换口/掉线自愈）
+        if (!string.IsNullOrWhiteSpace(currentPort)
+            && _lastUsbFrameUtc != DateTime.MinValue
+            && (DateTime.UtcNow - _lastUsbFrameUtc).TotalSeconds > 3)
         {
-            _usbRuntimeReader.Start(usbDevice.SerialPort);
+            _usbRuntimeReader.Stop();
+            _usbReaderResumeAfterUtc = DateTime.UtcNow.AddSeconds(1);
+            return;
+        }
+
+        if (!string.Equals(currentPort, candidate, StringComparison.OrdinalIgnoreCase))
+        {
+            _usbRuntimeReader.Start(candidate);
         }
     }
 
@@ -3393,6 +3438,7 @@ public partial class MainWindow
         {
             CacheHeartbeat(sourceIp, status, nowUtc);
             UpdateKnownDeviceFromHeartbeat(sourceIp, status);
+            _udpSeenByIp[sourceIp] = nowUtc;
             RequestDashboardRefresh(nowUtc, forceRefresh: true);
         }));
     }
@@ -3638,14 +3684,16 @@ public partial class MainWindow
     {
         _vm.StatusLine = "刷写完成，等待设备重启并重新识别...";
 
+        // 刷写刚结束要反复占用串口，先让 USB 数据读取器别抢（20 秒足够走完重启+配置）
+        PauseUsbRuntimeReader(TimeSpan.FromSeconds(20));
+
         // 刷写会清空设备保存的 Wi-Fi 配置；如果本次会话配过网，自动补发一次。
         if (!string.IsNullOrWhiteSpace(_lastWifiPassword))
         {
             try
             {
                 await SendProvisionAsync(_lastWifiPassword);
-                AppendFriendlyFirmwareLine("已自动重新写入 Wi-Fi 配置（刷写会清除该配置）。");
-            }
+                }
             catch (Exception ex)
             {
                 AppendFriendlyFirmwareLine($"自动重新配网失败: {ex.Message}");
@@ -3827,6 +3875,18 @@ public partial class MainWindow
         }
 
         return result;
+    }
+
+    /// <summary>设备当前回报率是否已经等于这次选择的值（不一致就必须写配置）。</summary>
+    private bool DeviceMatchesSelectedReportRate(int selectedHz)
+    {
+        if (selectedHz <= 0)
+        {
+            return false;
+        }
+
+        var deviceHz = _vm.SelectedDevice?.ReportHz ?? 0;
+        return deviceHz == selectedHz;
     }
 
     private static bool ShouldSkipPostFlashRuntimeConfig(FirmwarePackageVm package, FirmwareConfig firmwareConfig)
@@ -4029,6 +4089,7 @@ public partial class MainWindow
     {
         // 状态页顶部的"当前状态为：手柄/手套"始终与共享配置保持一致（文案很便宜，不必等页面可见）。
         StatusPageView.SetHandRoleMode(ClaimHandRole);
+        StatusPageView.SetAddConMode(AddConMode);
         SyncUsbRuntimeReader();
         var leftDevice = ResolveDeviceForSide("left");
         var rightDevice = ResolveDeviceForSide("right");
@@ -4232,11 +4293,11 @@ public partial class MainWindow
             };
         }
 
-        // 连接状态只看"有没有实时数据"：离线就是"连接断开"，不再用陈旧记录说"已连接"。
-        var connection = device.Online && device.WifiStatus.Contains("在线", StringComparison.OrdinalIgnoreCase)
-            ? new StatusBadge("实时在线", UiTone.Success)
-            : device.Online
-                ? new StatusBadge("已连接", UiTone.Info)
+        // 连接状态只看"有没有实时数据"：Wi-Fi 有数据 → WIFI；USB 有数据 → USB；都没有 → 连接断开
+        var connection = device.Online && device.WifiActive
+            ? new StatusBadge("WIFI", UiTone.Success)
+            : device.Online && device.UsbActive
+                ? new StatusBadge("USB", UiTone.Info)
                 : new StatusBadge("连接断开", UiTone.Warning);
 
         var firmware = string.IsNullOrWhiteSpace(device.FirmwareVersion)
@@ -4262,7 +4323,11 @@ public partial class MainWindow
             Calibration = calibration,
             Usage = usage,
             Detail = string.IsNullOrWhiteSpace(device.Detail) ? device.ConnectionSummary : device.Detail,
-            Meta = string.IsNullOrWhiteSpace(device.LastSeenText) ? "等待通信" : device.LastSeenText
+            Meta = device.WifiActive
+                ? $"WI-FI 实时 · {(device.LastFrameUtc == DateTime.MinValue ? DateTime.Now : device.LastFrameUtc.ToLocalTime()):HH:mm:ss}"
+                : device.UsbActive
+                    ? $"USB实时 · {(device.LastFrameUtc == DateTime.MinValue ? DateTime.Now : device.LastFrameUtc.ToLocalTime()):HH:mm:ss}"
+                    : "当前离线"
         };
     }
 
@@ -4327,7 +4392,7 @@ public partial class MainWindow
             DriverDetail = BuildSteamVrDriverDetail(_steamVrDriverSnapshot),
             FriendlyLog = BuildFriendlyLogText(),
             RawLog = BuildCombinedLogText(),
-            ShowAdvanced = _vm.ShowAdvanced,
+            ProMode = _vm.ProMode,
             ControllerStyle = BuildControllerStyleDashboardState()
         };
     }
@@ -4350,7 +4415,7 @@ public partial class MainWindow
             BootHint = package?.BootHint ?? FirmwareTargetCatalog.Get(_vm.FirmwareTarget).BootHint,
             ProgressText = _vm.StatusLine,
             Busy = _firmwareBusy,
-            ShowAdvanced = _vm.ShowAdvanced
+            ProMode = _vm.ProMode
         };
     }
 
@@ -4819,7 +4884,7 @@ public partial class MainWindow
 
         _config.Firmware.LastPackageId = selected.Id;
         _vm.FirmwareTarget = normalizedTarget;
-        if (!_vm.ShowAdvanced)
+        if (!_vm.ProMode)
         {
             try
             {
@@ -5162,7 +5227,6 @@ public partial class MainWindow
         _udpMonitor = new UdpRuntimeMonitor(port, forwardPort);
         _udpMonitor.PacketReceived += OnPacketReceived;
         _udpMonitor.HeartbeatReceived += OnHeartbeatReceived;
-        _usbRuntimeReader.LineReceived += OnUsbRuntimeLine;
         _udpMonitor.ImuReceived += OnImuReceived;
         _udpMonitor.QuatReceived += OnQuatReceived;
         _udpMonitor.QuatFrameReceived += OnQuatFrameReceived;
@@ -5423,7 +5487,8 @@ public partial class MainWindow
         {
             await Task.Delay(600);
             await RefreshPortsAsync(ignoreFirmwareBusy: true);
-            await RefreshDevicesAsync(ignoreFirmwareBusy: true, forceSerialProbe: true);
+            // 只强探目标串口（以前是全口强探：无关的 COM1/3/4 每个都要等 4.5 秒超时）
+            await RefreshDevicesAsync(ignoreFirmwareBusy: true, forceSerialProbe: false, forceProbePort: preferredPort);
             var nowUtc = DateTime.UtcNow;
 
             foreach (var candidate in BuildFirmwarePortCandidates(preferredPort))
@@ -5439,8 +5504,9 @@ public partial class MainWindow
 
                     return candidate;
                 }
-                catch (Exception ex) when (IsTransientSerialPortUnavailable(ex))
+                catch (Exception ex) when (IsTransientSerialPortUnavailable(ex) || IsDeviceNotAnswering(ex))
                 {
+                    // 设备刚重启还没起来（不回 OFSTATUS）也继续等，别一失败就退出
                     lastError = ex;
                 }
             }
@@ -5514,6 +5580,13 @@ public partial class MainWindow
         throw new InvalidOperationException(lastError?.Message ?? $"无法重新打开串口 {port}。", lastError);
     }
 
+    /// <summary>设备没回 OFSTATUS：说明刚重启还没起来，属于"再等等就会好"的情况。</summary>
+    private static bool IsDeviceNotAnswering(Exception ex)
+    {
+        return ex is InvalidOperationException
+            && ex.Message.Contains("did not answer OFSTATUS", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool IsTransientSerialPortUnavailable(Exception ex)
     {
         var message = ex.Message;
@@ -5539,6 +5612,66 @@ public partial class MainWindow
             || text.Contains("The device attached to the system is not functioning", StringComparison.OrdinalIgnoreCase);
     }
 
+
+    /// <summary>
+    /// 用"最近 3 秒内有没有 UDP 数据"实时刷新设备的在线状态，
+    /// 让首页/设备页在设备连上或断开 Wi-Fi 时立刻变化（原来要等设备刷新，最慢 18 秒）。
+    /// </summary>
+    private void SyncDeviceOnlineStateFromRuntime()
+    {
+        var nowUtc = DateTime.UtcNow;
+        var changed = false;
+
+        // 迟滞：有数据立刻算在线；连续 4 秒没有任何数据才判离线（避免弱网丢包导致状态闪动）
+        var onlineWindow = TimeSpan.FromSeconds(1.5);
+        var offlineGrace = TimeSpan.FromSeconds(4);
+
+        foreach (var device in _vm.Devices)
+        {
+            var wifiFrame = !string.IsNullOrWhiteSpace(device.StaIp)
+                            && _udpSeenByIp.TryGetValue(device.StaIp, out var udpSeen)
+                            && (nowUtc - udpSeen) <= onlineWindow;
+
+            // 心跳（OFHB，1 秒一次）也算活着，避免"没开追踪就没有数据帧"时被误判离线
+            if (!wifiFrame && !string.IsNullOrWhiteSpace(device.StaIp)
+                && GetRecentHeartbeatStatus(device.Mac, device.DisplayName, device.StaIp, nowUtc) is not null)
+            {
+                wifiFrame = true;
+            }
+
+            var usbFrame = !string.IsNullOrWhiteSpace(device.SerialPort)
+                           && string.Equals(_usbRuntimeReader.CurrentPort, device.SerialPort, StringComparison.OrdinalIgnoreCase)
+                           && (nowUtc - _lastUsbFrameUtc) <= onlineWindow;
+
+            if (wifiFrame || usbFrame)
+            {
+                device.LastFrameUtc = nowUtc;
+            }
+
+            // 在线 = 刚有数据，或 4 秒宽限期内还认为是连着（迟滞）
+            var online = (nowUtc - device.LastFrameUtc) <= offlineGrace;
+            var wifiActive = online && wifiFrame;
+            var usbActive = online && usbFrame;
+
+            if (device.Online == online
+                && device.WifiActive == wifiActive
+                && device.UsbActive == usbActive)
+            {
+                continue;
+            }
+
+            device.Online = online;
+            device.WifiActive = wifiActive;
+            device.UsbActive = usbActive;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            RefreshUiFromState();
+        }
+    }
+
     private void FlushRuntimeUi()
     {
         // 固定节奏给驱动推送运行时帧：驱动侧只认 180ms 内的新帧，
@@ -5550,6 +5683,9 @@ public partial class MainWindow
             GetPhysicalButtonFlags("left"),
             GetPhysicalButtonFlags("right"));
         PreviewPageView?.UpdateHand(_vm.RightFingers);
+
+        // 在线/离线状态按"最近 3 秒有没有 UDP 数据"实时反映，不用等 3 秒一次的设备刷新
+        SyncDeviceOnlineStateFromRuntime();
 
         // USB 直连提示：USB 端口能打开（正在读串口）且 Wi-Fi 没在传数据
         var usbPortOpen = !string.IsNullOrWhiteSpace(_usbRuntimeReader.CurrentPort);
@@ -5671,7 +5807,6 @@ public partial class MainWindow
 
         var refreshWindow = DevicesPageView.Visibility == Visibility.Visible
             || FirmwarePageView.Visibility == Visibility.Visible
-            || StatusPageView.Visibility == Visibility.Visible
             || StatusPageView.Visibility == Visibility.Visible
             ? VisiblePageRefreshWhileRuntimeActive
             : FullDeviceRefreshWhileRuntimeActive;
@@ -6242,6 +6377,81 @@ public partial class MainWindow
         {
             message = $"更新 SteamVR 设置失败: {ex.Message}";
             return false;
+        }
+    }
+
+    /// <summary>
+    /// AddCon（手指增量）模式：只提供手指骨架，不转发手柄按键。
+    /// 状态直接落在 SteamVR 的 driver_openfinger/forward_controller_inputs 上，
+    /// 与驱动热加载的设置是同一份，因此重启 GUI 后也能保持。
+    /// </summary>
+    public bool AddConMode => _addConMode ??= !ReadForwardControllerInputs();
+
+    private static bool ReadForwardControllerInputs()
+    {
+        try
+        {
+            var settingsPath = ResolveSteamVrSettingsPath();
+            if (File.Exists(settingsPath))
+            {
+                var root = JsonNode.Parse(File.ReadAllText(settingsPath))?.AsObject();
+                if (root?["driver_openfinger"] is JsonObject section
+                    && section["forward_controller_inputs"] is JsonValue value
+                    && value.TryGetValue<bool>(out var enabled))
+                {
+                    return enabled;
+                }
+            }
+        }
+        catch
+        {
+            // 读不到就按默认值：开启转发（普通模式）
+        }
+
+        return true;
+    }
+
+    public async Task ToggleAddConModeAsync()
+    {
+        try
+        {
+            var next = !AddConMode;
+            if (next)
+            {
+                _kitRunningBeforeAddCon = IsBridgeRunning();
+            }
+
+            _addConMode = next;
+            var applied = TrySetSteamVrForwardControllerInputs(!next, out var message);
+
+            if (next)
+            {
+                if (IsBridgeRunning())
+                {
+                    await StopBridgeAsync();
+                }
+            }
+            else if (_kitRunningBeforeAddCon && !IsBridgeRunning())
+            {
+                await StartBridgeAsync();
+            }
+
+            StatusPageView.SetAddConMode(next);
+
+            var note = next
+                ? "AddCon 模式已开启：只提供手指骨架，不转发手柄按键。"
+                : "AddCon 模式已关闭：恢复手柄按键转发（需要 OpenFingerKit 在运行）。";
+            if (!applied && !string.IsNullOrWhiteSpace(message))
+            {
+                note += " " + message;
+            }
+
+            SetPinnedStatusLine(note, 8);
+            RefreshUiFromState();
+        }
+        catch (Exception ex)
+        {
+            SetPinnedStatusLine($"切换 AddCon 模式失败: {ex.Message}", 8);
         }
     }
 
@@ -7089,13 +7299,13 @@ public partial class MainWindow
             existing.WifiActive |= device.WifiActive;
             existing.UsbConnected |= device.UsbConnected;
             existing.TrackingEnabled &= device.TrackingEnabled;
-            existing.Online = existing.WifiConnected || existing.WifiActive || existing.UsbConnected;
+            // Online 由 SyncDeviceOnlineStateFromRuntime 统一判定（单一数据源）
             existing.LastSeenUtc = existing.LastSeenUtc > device.LastSeenUtc ? existing.LastSeenUtc : device.LastSeenUtc;
         }
 
         foreach (var item in merged.Values)
         {
-            item.Online = item.WifiConnected || item.WifiActive || item.UsbConnected;
+            // Online 由 SyncDeviceOnlineStateFromRuntime 统一判定（单一数据源）
         }
 
         return merged.Values.ToList();

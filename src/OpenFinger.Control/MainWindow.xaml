@@ -72,7 +72,7 @@
                     <Button x:Name="ImuTabButton" Style="{StaticResource NavButtonStyle}" Click="OnImuTabClick" Content="IMU" />
                     <Button x:Name="PreviewTabButton" Style="{StaticResource NavButtonStyle}" Click="OnPreviewTabClick" Content="预览" />
                 <Button x:Name="GestureTabButton" Style="{StaticResource NavButtonStyle}" Click="OnGestureTabClick" Content="手势" />
-                    <Button x:Name="StatusTabButton" Style="{StaticResource NavButtonStyle}" Click="OnStatusTabClick" Content="状态" />
+                    <Button x:Name="StatusTabButton" Style="{StaticResource NavButtonStyle}" Click="OnStatusTabClick" Content="状态与日志" />
                     <Button x:Name="SettingsTabButton" Style="{StaticResource NavButtonStyle}" Click="OnSettingsTabClick" Content="设置" />
                     <Button x:Name="AboutTabButton" Style="{StaticResource NavButtonStyle}" Click="OnAboutTabClick" Content="关于" />
                 </StackPanel>

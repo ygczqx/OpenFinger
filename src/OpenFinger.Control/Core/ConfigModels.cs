@@ -219,7 +219,7 @@ public sealed class AlgorithmTuningConfig
 
 public sealed class UiConfig
 {
-    public bool ShowAdvanced { get; set; }
+    public bool ProMode { get; set; }
     public string ThemeMode { get; set; } = UiThemeCatalog.Light;
 
     // OpenFinger.Control 启动时自动运行 OpenFingerKit（openfinger_controller_bridge）。

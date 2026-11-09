@@ -770,7 +770,7 @@ public partial class MainWindow
     {
         return new SettingsDashboardState
         {
-            ShowAdvanced = _config.Ui.ShowAdvanced,
+            ProMode = _config.Ui.ProMode,
             CloseButtonAction = _config.Ui.Tray.CloseButtonAction,
             TrayVisibility = _config.Ui.Tray.Visibility,
             ReduceLoadWhenHidden = _config.Ui.Tray.ReduceLoadWhenHidden,

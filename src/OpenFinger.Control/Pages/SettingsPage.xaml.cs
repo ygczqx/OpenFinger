@@ -36,7 +36,7 @@ public partial class SettingsPage : UserControl
             CheckUpdatesOnStartupCheckBox.IsChecked = state.CheckUpdatesOnStartup;
             PromptUpdateWhenAvailableCheckBox.IsChecked = state.PromptUpdateWhenAvailable;
             ThemeModeComboBox.SelectedValue = state.ThemeMode;
-            ShowAdvancedCheckBox.IsChecked = state.ShowAdvanced;
+            // 「专业模式」由校准页的开关控制，设置页不再有高级模式
             CurrentVersionField.Value = state.CurrentVersion;
             LatestVersionField.Value = state.LatestVersion;
             LatestPublishedField.Value = state.LatestPublishedText;
@@ -230,16 +230,6 @@ public partial class SettingsPage : UserControl
         {
             GetOwnerWindow()?.SetThemeMode(value);
         }
-    }
-
-    private void OnShowAdvancedChanged(object sender, RoutedEventArgs e)
-    {
-        if (_suppressEvents)
-        {
-            return;
-        }
-
-        GetOwnerWindow()?.SetAdvancedMode(ShowAdvancedCheckBox.IsChecked == true);
     }
 
     private void OnOpenConfigFolderClick(object sender, RoutedEventArgs e)
