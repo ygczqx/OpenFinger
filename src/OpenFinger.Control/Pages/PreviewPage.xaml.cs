@@ -38,6 +38,11 @@ public partial class PreviewPage : UserControl
     private DateTime _lastLiveUpdateUtc = DateTime.MinValue;
     private bool _suppressSliderEvent;
 
+    private static readonly string CameraSettingsPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "OpenFinger",
+        "preview_camera.json");
+
     private Point3D _target = new(0, 0, 0);
     private double _distance = 0.6;
     private double _yaw = -25;
@@ -53,6 +58,8 @@ public partial class PreviewPage : UserControl
         HandViewport.Camera = _camera;
         Loaded += (_, _) => EnsureBuilt();
         SizeChanged += (_, _) => UpdateCamera();
+
+        LoadCameraSettings();
 
         if (CurlSlider is not null)
         {
@@ -525,6 +532,61 @@ public partial class PreviewPage : UserControl
     {
         _dragging = false;
         HandHost.ReleaseMouseCapture();
+        SaveCameraSettings();
+    }
+
+    private void LoadCameraSettings()
+    {
+        try
+        {
+            if (!File.Exists(CameraSettingsPath))
+            {
+                return;
+            }
+
+            var root = System.Text.Json.JsonDocument.Parse(File.ReadAllText(CameraSettingsPath)).RootElement;
+            if (root.TryGetProperty("yaw", out var yaw))
+            {
+                _yaw = yaw.GetDouble();
+            }
+
+            if (root.TryGetProperty("pitch", out var pitch))
+            {
+                _pitch = pitch.GetDouble();
+            }
+
+            if (root.TryGetProperty("distance", out var distance) && distance.GetDouble() > 0)
+            {
+                _distance = distance.GetDouble();
+            }
+        }
+        catch
+        {
+            // 配置损坏时使用默认视角
+        }
+    }
+
+    private void SaveCameraSettings()
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(CameraSettingsPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            var json = "{" + Environment.NewLine
+                + "  \"yaw\": " + _yaw.ToString("0.###", invariant) + "," + Environment.NewLine
+                + "  \"pitch\": " + _pitch.ToString("0.###", invariant) + "," + Environment.NewLine
+                + "  \"distance\": " + _distance.ToString("0.####", invariant) + Environment.NewLine
+                + "}" + Environment.NewLine;
+            File.WriteAllText(CameraSettingsPath, json);
+        }
+        catch
+        {
+        }
     }
 
     private void OnHandMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
@@ -545,5 +607,6 @@ public partial class PreviewPage : UserControl
     {
         _distance = Math.Clamp(_distance * (e.Delta > 0 ? 0.9 : 1.1), 0.05, 5.0);
         UpdateCamera();
+        SaveCameraSettings();
     }
 }
