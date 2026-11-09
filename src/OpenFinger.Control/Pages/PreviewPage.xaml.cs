@@ -301,14 +301,19 @@ public partial class PreviewPage : UserControl
             basis = (flippedX, basis.Y, flippedZ, basis.Wrist);
         }
 
+        // WPF 是行向量约定（p' = p · M），所以基向量要按“列”填，
+        // 否则等于做了逆旋转，手指会被转到斜向。
         var basisMatrix = new Matrix3D(
-            basis.X.X, basis.X.Y, basis.X.Z, 0,
-            basis.Y.X, basis.Y.Y, basis.Y.Z, 0,
-            basis.Z.X, basis.Z.Y, basis.Z.Z, 0,
+            basis.X.X, basis.Y.X, basis.Z.X, 0,
+            basis.X.Y, basis.Y.Y, basis.Z.Y, 0,
+            basis.X.Z, basis.Y.Z, basis.Z.Z, 0,
             0, 0, 0, 1);
 
         var transform = new Transform3DGroup();
         transform.Children.Add(new MatrixTransform3D(basisMatrix));
+        // 基向量的 Y 是“骨骼链方向”，实际网格的手指轴是另一个轴，补一次绕 X 的旋转让指尖朝上
+        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), -90)));
+
 
         // 两只手绕原点旋转后腕部位置不同，这里统一把手腕移到同一高度
         var rotated = transform.Transform(basis.Wrist);

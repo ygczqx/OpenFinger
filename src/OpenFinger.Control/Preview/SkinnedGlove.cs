@@ -138,12 +138,16 @@ public sealed class SkinnedGlove
 
     private (Vector3D X, Vector3D Y, Vector3D Z, Point3D Wrist) ComputeFrameBasis()
     {
-        static Vector3D Position(Mat4 m) => new(m[0, 3], m[1, 3], m[2, 3]);
+        // 骨骼链的方向和网格实际朝向不一致，这里按顶点权重统计每个关节的重心，
+        // 用重心之间的方向作为基向量，才能和渲染出来的手指方向吻合。
+        var centroids = ComputeJointCentroids();
 
-        var wrist = Position(_world[1]);
-        var middleTip = Position(_world[14]);
-        var indexMeta = Position(_world[6]);
-        var pinkyMeta = Position(_world[21]);
+        Vector3D Centroid(int bone) => centroids.TryGetValue(bone, out var c) ? c : new Vector3D(0, 0, 0);
+
+        var wrist = Centroid(1);
+        var middleTip = Centroid(14);
+        var indexMeta = Centroid(6);
+        var pinkyMeta = Centroid(21);
 
         var y = middleTip - wrist;
         if (y.Length < 1e-6)
@@ -169,6 +173,61 @@ public sealed class SkinnedGlove
         var z = Vector3D.CrossProduct(x, y);
         z.Normalize();
         return (x, y, z, new Point3D(wrist.X, wrist.Y, wrist.Z));
+    }
+
+    private Dictionary<int, Vector3D> ComputeJointCentroids()
+    {
+        var sums = new Dictionary<int, (double X, double Y, double Z, double W)>();
+        var joints = _model.JointIndices;
+        var weights = _model.JointWeights;
+        var hasSkin = joints.Length >= _bindPositions.Length * 4 && weights.Length >= _bindPositions.Length * 4;
+
+        // 用“当前姿态”的顶点（而不是绑定姿态）：屏幕上显示的是变形后的网格，
+        // 用绑定顶点算出来的基向量和实际看到的朝向不一致。
+        for (var vertex = 0; vertex < _skinnedPositions.Length; vertex++)
+        {
+            var position = _skinnedPositions[vertex];
+            var bestJoint = -1;
+            var bestWeight = 0.0;
+
+            if (hasSkin)
+            {
+                for (var influence = 0; influence < 4; influence++)
+                {
+                    var index = (vertex * 4) + influence;
+                    var weight = weights[index];
+                    if (weight > bestWeight)
+                    {
+                        bestWeight = weight;
+                        bestJoint = joints[index];
+                    }
+                }
+            }
+
+            if (bestJoint < 0 || bestWeight < 0.25)
+            {
+                bestJoint = 1;
+            }
+
+            var entry = sums.TryGetValue(bestJoint, out var s) ? s : (0, 0, 0, 0);
+            sums[bestJoint] = (entry.X + position.X, entry.Y + position.Y, entry.Z + position.Z, entry.W + 1);
+        }
+
+        var result = new Dictionary<int, Vector3D>();
+        foreach (var pair in sums)
+        {
+            if (pair.Value.W <= 0)
+            {
+                continue;
+            }
+
+            result[pair.Key] = new Vector3D(
+                pair.Value.X / pair.Value.W,
+                pair.Value.Y / pair.Value.W,
+                pair.Value.Z / pair.Value.W);
+        }
+
+        return result;
     }
 
     private Rect3D CurrentBounds()
