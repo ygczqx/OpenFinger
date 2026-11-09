@@ -492,7 +492,28 @@ vr::DriverPose_t OpenFingerHandDevice::GetPose()
     }
     const auto runtime_frame_fresh_for = std::chrono::milliseconds(kRuntimePresenceHoldMs);
 
-    if (runtime_receiver_ != nullptr)
+    if (runtime_receiver_ == nullptr)
+    {
+        // 没有运行时接收器（端口被占用/初始化失败）：无法判断手套是否在线。
+        // 这时不能回退到"合成姿态 + 已连接"，否则手套关掉后虚拟控制器会一直挂在 SteamVR 里。
+        static bool logged_missing_receiver = false;
+        if (!logged_missing_receiver)
+        {
+            logged_missing_receiver = true;
+            DriverLog(
+                "OpenFinger %s has no runtime receiver; reporting disconnected",
+                ToString(side_).data());
+        }
+
+        pose.result = vr::TrackingResult_Uninitialized;
+        pose.poseIsValid = false;
+        pose.deviceIsConnected = false;
+        pose.qWorldFromDriverRotation = { 1.0, 0.0, 0.0, 0.0 };
+        pose.qDriverFromHeadRotation = { 1.0, 0.0, 0.0, 0.0 };
+        pose.qRotation = { 1.0, 0.0, 0.0, 0.0 };
+        return pose;
+    }
+
     {
         RuntimeFrame frame;
         const bool has_frame = runtime_receiver_->CopyLatestFrame(&frame);

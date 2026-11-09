@@ -24,7 +24,7 @@ public partial class MainWindow
     private static readonly TimeSpan RuntimeUiRefreshInterval = TimeSpan.FromMilliseconds(33);
     private static readonly TimeSpan SerialProbeInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan SerialStatusCacheTtl = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan RuntimePresentFreshFor = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RuntimePresentFreshFor = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan RuntimeStaleAfter = TimeSpan.FromMilliseconds(700);
     private static readonly TimeSpan TrackingDisableGrace = TimeSpan.FromMilliseconds(180);
     private static readonly TimeSpan RawLogUiUpdateInterval = TimeSpan.FromMilliseconds(250);
