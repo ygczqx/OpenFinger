@@ -279,11 +279,12 @@ public partial class PreviewPage : UserControl
         group.Children.Add(skeleton.Group);
         _skeletons.Add(skeleton);
 
-        // 模型默认指尖朝上：先绕 X 轴 -90° 让指尖朝前，再按屏幕平面转正
-        // （左手逆时针 90°，右手顺时针 90°，两侧镜像对称）
+        // 目标：手背朝向观察者、指尖朝上（SteamVR Home 的默认视角）。
+        // 模型原生手心朝 ±X，绕 Y 轴左右各转 90° 把手心转向屏幕内侧，手背就朝向观察者。
         var transform = new Transform3DGroup();
-        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), -90)));
-        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), right ? -90 : 90)));
+        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), right ? 90 : -90)));
+        // 手背已经朝向观察者，但手指是横着的，再在屏幕平面内转回朝上
+        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), right ? 90 : -90)));
         transform.Children.Add(new TranslateTransform3D(offsetX, 0, 0));
         group.Transform = transform;
 
