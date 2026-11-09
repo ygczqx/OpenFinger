@@ -132,7 +132,7 @@ public partial class PreviewPage : UserControl
 
         if (leftPath is not null)
         {
-            _leftGlove = AddGlove(leftPath, right: false, offsetX: -0.12);
+            _leftGlove = AddGlove(leftPath, right: false, offsetX: 0.12);
             usedDirectory = Path.GetDirectoryName(leftPath);
             loaded.Add("左");
         }
@@ -143,7 +143,7 @@ public partial class PreviewPage : UserControl
 
         if (rightPath is not null)
         {
-            _rightGlove = AddGlove(rightPath, right: true, offsetX: 0.12);
+            _rightGlove = AddGlove(rightPath, right: true, offsetX: -0.12);
             usedDirectory ??= Path.GetDirectoryName(rightPath);
             loaded.Add("右");
         }
