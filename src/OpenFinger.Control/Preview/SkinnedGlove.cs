@@ -28,8 +28,6 @@ public sealed class SkinnedGlove
     private readonly double[][] _bindJointLocal;
     private readonly int[] _jointParent;
     private readonly Mat4[] _openLocalInverse = new Mat4[BoneCount];
-    private readonly Mat4[] _alignment = new Mat4[BoneCount];
-    private readonly (double X, double Y, double Z)[] _bindTranslation = new (double, double, double)[BoneCount];
     private readonly Mat4[] _skinMatrices = new Mat4[BoneCount];
     private readonly Point3D[] _skinnedPositions;
     private readonly Vector3D[] _skinnedNormals;
@@ -44,13 +42,6 @@ public sealed class SkinnedGlove
 
     /// <summary>最近一次姿态里每根骨骼的世界变换（列向量约定）。</summary>
     public IReadOnlyList<Mat4> WorldMatrices => _world;
-
-    /// <summary>
-    /// 模型空间下的手掌基向量（用张开姿态计算）：
-    /// X = 掌心横向，Y = 手腕→中指指尖，Z = X × Y（掌面法线），Wrist = 模型空间的腕部位置。
-    /// 用模型自己的骨骼算，才能和网格坐标对齐。
-    /// </summary>
-    public (Vector3D X, Vector3D Y, Vector3D Z, Point3D Wrist) FrameBasis { get; private set; }
 
     public SkinnedGlove(GlbLoader.GlbModel model, Material material, bool right)
     {
@@ -80,15 +71,7 @@ public sealed class SkinnedGlove
         var openLocal = HandPose.Evaluate(right, Array.Empty<float>());
         for (var bone = 0; bone < BoneCount; bone++)
         {
-            var openMatrix = ToLocalMatrix(openLocal[bone]);
-            _openLocalInverse[bone] = openMatrix.InverseRigid();
-
-            var bind = Mat4.FromArray(_bindJointLocal[bone]);
-            _bindTranslation[bone] = (bind[0, 3], bind[1, 3], bind[2, 3]);
-
-            // 骨骼轴向对齐：Aligment = 模型绑定旋转 × 驱动张开旋转⁻¹
-            // 这样把驱动姿态的旋转套进来时，会用模型自己的骨骼坐标系。
-            _alignment[bone] = Mat4.Multiply(RotationOnly(bind), RotationOnly(openMatrix).InverseRigid());
+            _openLocalInverse[bone] = ToLocalMatrix(openLocal[bone]).InverseRigid();
         }
 
         _mesh = new MeshGeometry3D
@@ -107,7 +90,6 @@ public sealed class SkinnedGlove
 
         // 取景框用张开 + 握拳的并集，避免弯曲时手忽远忽近
         ApplyPose(new[] { 0f, 0f, 0f, 0f, 0f });
-        FrameBasis = ComputeFrameBasis();
         var bounds = CurrentBounds();
         ApplyPose(new[] { 1f, 1f, 1f, 1f, 1f });
         bounds.Union(CurrentBounds());
@@ -115,60 +97,11 @@ public sealed class SkinnedGlove
         FitBounds = bounds;
     }
 
-    private static Mat4 RotationOnly(Mat4 matrix)
-    {
-        var result = Mat4.Identity();
-        for (var row = 0; row < 3; row++)
-        {
-            for (var col = 0; col < 3; col++)
-            {
-                result[row, col] = matrix[row, col];
-            }
-        }
-
-        return result;
-    }
-
     private static Mat4 ToLocalMatrix(BonePose pose)
     {
         var q = pose.Rotation;
         var p = pose.Position;
         return Mat4.FromQuaternionTranslation(q.X, q.Y, q.Z, q.W, p.X, p.Y, p.Z);
-    }
-
-    private (Vector3D X, Vector3D Y, Vector3D Z, Point3D Wrist) ComputeFrameBasis()
-    {
-        static Vector3D Position(Mat4 m) => new(m[0, 3], m[1, 3], m[2, 3]);
-
-        var wrist = Position(_world[1]);
-        var middleTip = Position(_world[14]);
-        var indexMeta = Position(_world[6]);
-        var pinkyMeta = Position(_world[21]);
-
-        var y = middleTip - wrist;
-        if (y.Length < 1e-6)
-        {
-            y = new Vector3D(0, 1, 0);
-        }
-
-        y.Normalize();
-
-        var across = indexMeta - pinkyMeta;
-        if (across.Length < 1e-6)
-        {
-            across = new Vector3D(1, 0, 0);
-        }
-
-        var x = across - (Vector3D.DotProduct(across, y) * y);
-        if (x.Length < 1e-6)
-        {
-            x = Vector3D.CrossProduct(y, new Vector3D(0, 0, 1));
-        }
-
-        x.Normalize();
-        var z = Vector3D.CrossProduct(x, y);
-        z.Normalize();
-        return (x, y, z, new Point3D(wrist.X, wrist.Y, wrist.Z));
     }
 
     private Rect3D CurrentBounds()
@@ -191,10 +124,9 @@ public sealed class SkinnedGlove
         var world = new Mat4[BoneCount];
         for (var bone = 0; bone < BoneCount; bone++)
         {
-            // 直接用驱动姿态表的关节旋转，平移保留模型骨长，不做任何轴向对齐
-            var q = local[bone].Rotation;
-            var t = _bindTranslation[bone];
-            modelLocal[bone] = Mat4.FromQuaternionTranslation(q.X, q.Y, q.Z, q.W, t.X, t.Y, t.Z);
+            // Δ = openLocal⁻¹ · poseLocal，再挂到模型的绑定局部变换上
+            var delta = Mat4.Multiply(_openLocalInverse[bone], ToLocalMatrix(local[bone]));
+            modelLocal[bone] = Mat4.Multiply(Mat4.FromArray(_bindJointLocal[bone]), delta);
         }
 
         for (var bone = 0; bone < BoneCount; bone++)

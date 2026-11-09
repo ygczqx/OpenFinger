@@ -84,62 +84,6 @@ public static class HandPose
         return world;
     }
 
-    /// <summary>
-    /// 张开姿态下的手掌基向量（模型空间）：
-    /// X = 小指掌骨指向食指掌骨（掌心横向），Y = 手腕指向中指指尖，Z = X × Y（掌面法线）。
-    /// </summary>
-    public static (Vector3D X, Vector3D Y, Vector3D Z, Point3D Wrist) HandBasis(bool right)
-    {
-        var local = Evaluate(right, Array.Empty<float>());
-        var world = new Mat4[BoneCount];
-        var localMatrices = new Mat4[BoneCount];
-        for (var bone = 0; bone < BoneCount; bone++)
-        {
-            var q = local[bone].Rotation;
-            var p = local[bone].Position;
-            localMatrices[bone] = Mat4.FromQuaternionTranslation(q.X, q.Y, q.Z, q.W, p.X, p.Y, p.Z);
-        }
-
-        for (var bone = 0; bone < BoneCount; bone++)
-        {
-            var parent = Parent[bone];
-            world[bone] = parent < 0
-                ? localMatrices[bone]
-                : Mat4.Multiply(world[parent], localMatrices[bone]);
-        }
-
-        static Vector3D Position(Mat4 m) => new(m[0, 3], m[1, 3], m[2, 3]);
-
-        var wrist = Position(world[1]);
-        var middleTip = Position(world[14]);
-        var indexMeta = Position(world[6]);
-        var pinkyMeta = Position(world[21]);
-
-        var y = middleTip - wrist;
-        var across = indexMeta - pinkyMeta;
-        if (y.Length < 1e-6)
-        {
-            y = new Vector3D(0, 1, 0);
-        }
-
-        if (across.Length < 1e-6)
-        {
-            across = new Vector3D(1, 0, 0);
-        }
-
-        y.Normalize();
-        var x = across - (Vector3D.DotProduct(across, y) * y);
-        if (x.Length < 1e-6)
-        {
-            x = Vector3D.CrossProduct(y, new Vector3D(0, 0, 1));
-        }
-
-        x.Normalize();
-        var z = Vector3D.CrossProduct(x, y);
-        z.Normalize();
-        return (x, y, z, new Point3D(wrist.X, wrist.Y, wrist.Z));
-    }
-
     public static Matrix3D ToMatrix(BonePose pose)
     {
         var q = pose.Rotation;
