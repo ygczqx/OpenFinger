@@ -15,6 +15,9 @@ namespace OpenFinger.Control.Pages;
 /// </summary>
 public partial class PreviewPage : UserControl
 {
+    private static readonly TimeSpan PoseInterval = TimeSpan.FromMilliseconds(33);
+    private static readonly TimeSpan LiveDataTimeout = TimeSpan.FromSeconds(1);
+
     private readonly Model3DGroup _sceneRoot = new();
     private readonly PerspectiveCamera _camera = new()
     {
@@ -23,6 +26,14 @@ public partial class PreviewPage : UserControl
     };
 
     private readonly List<SkinnedGlove> _gloves = new();
+    private readonly List<Transform3D> _gloveTransforms = new();
+    private readonly float[] _liveCurls = new float[5];
+
+    private SkinnedGlove? _leftGlove;
+    private SkinnedGlove? _rightGlove;
+    private DateTime _lastPoseUtc = DateTime.MinValue;
+    private DateTime _lastLiveUpdateUtc = DateTime.MinValue;
+    private bool _suppressSliderEvent;
 
     private Point3D _target = new(0, 0, 0);
     private double _distance = 0.6;
@@ -32,7 +43,6 @@ public partial class PreviewPage : UserControl
     private bool _dragging;
     private Point _lastMouse;
     private bool _built;
-    private bool _applyingPose;
 
     public PreviewPage()
     {
@@ -40,12 +50,52 @@ public partial class PreviewPage : UserControl
         HandViewport.Camera = _camera;
         Loaded += (_, _) => EnsureBuilt();
         SizeChanged += (_, _) => UpdateCamera();
+
+        if (CurlSlider is not null)
+        {
+            CurlSlider.Value = 0;
+        }
     }
 
-    /// <summary>保留接口：M3 会在这里接入实时 curl/splay。</summary>
+    /// <summary>主窗口每帧调用：把实时弯曲量应用到右手手套模型。</summary>
     public void UpdateHand(IReadOnlyList<FingerRuntimeVm>? fingers)
     {
-        _ = fingers;
+        if (!_built || _rightGlove is null || fingers is null || fingers.Count < 5)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if ((now - _lastPoseUtc) < PoseInterval)
+        {
+            return;
+        }
+
+        _lastPoseUtc = now;
+        _lastLiveUpdateUtc = now;
+
+        for (var i = 0; i < 5 && i < fingers.Count; i++)
+        {
+            _liveCurls[i] = (float)Math.Clamp(fingers[i].Bend, 0, 1);
+        }
+
+        _rightGlove.ApplyPose(_liveCurls);
+
+        // 滑杆只做显示，避免和实时数据打架
+        _suppressSliderEvent = true;
+        try
+        {
+            var average = _liveCurls.Average();
+            CurlSlider.Value = average;
+            if (CurlText is not null)
+            {
+                CurlText.Text = $"{average * 100:0}%";
+            }
+        }
+        finally
+        {
+            _suppressSliderEvent = false;
+        }
     }
 
     private void EnsureBuilt()
@@ -72,7 +122,7 @@ public partial class PreviewPage : UserControl
 
         if (leftPath is not null)
         {
-            AddGlove(leftPath, right: false, offsetX: -0.12);
+            _leftGlove = AddGlove(leftPath, right: false, offsetX: -0.12);
             usedDirectory = Path.GetDirectoryName(leftPath);
             loaded.Add("左");
         }
@@ -83,7 +133,7 @@ public partial class PreviewPage : UserControl
 
         if (rightPath is not null)
         {
-            AddGlove(rightPath, right: true, offsetX: 0.12);
+            _rightGlove = AddGlove(rightPath, right: true, offsetX: 0.12);
             usedDirectory ??= Path.GetDirectoryName(rightPath);
             loaded.Add("右");
         }
@@ -102,13 +152,13 @@ public partial class PreviewPage : UserControl
         if (CurlSlider is not null)
         {
             CurlSlider.Value = 0;
-            if (CurlText is not null)
-            {
-                CurlText.Text = "0%";
-            }
         }
 
-        ApplyPose(0f);
+        if (CurlText is not null)
+        {
+            CurlText.Text = "0%";
+        }
+
         FitCameraToHands();
 
         StatusText.Text = loaded.Count > 0
@@ -117,17 +167,24 @@ public partial class PreviewPage : UserControl
             : "没有找到 SteamVR 的 vr_glove 模型（请确认 SteamVR 已安装），当前显示占位模型。";
     }
 
-    private void AddGlove(string path, bool right, double offsetX)
+    private SkinnedGlove AddGlove(string path, bool right, double offsetX)
     {
         var model = GlbLoader.Load(path);
         var glove = new SkinnedGlove(model, BuildMaterial(model), right);
 
         var group = new Model3DGroup();
         group.Children.Add(glove.GeometryModel);
-        group.Transform = new TranslateTransform3D(offsetX, 0, 0);
+
+        // 模型默认指尖朝上，绕 X 轴转 -90° 让指尖朝前，和 SteamVR Home 的视角一致
+        var transform = new Transform3DGroup();
+        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), -90)));
+        transform.Children.Add(new TranslateTransform3D(offsetX, 0, 0));
+        group.Transform = transform;
 
         _sceneRoot.Children.Add(group);
         _gloves.Add(glove);
+        _gloveTransforms.Add(transform);
+        return glove;
     }
 
     private static Material BuildMaterial(GlbLoader.GlbModel model)
@@ -146,39 +203,32 @@ public partial class PreviewPage : UserControl
         return group;
     }
 
-    /// <summary>把同一个 curl 应用到双手五指（M2 的测试入口）。</summary>
-    private void ApplyPose(float curl)
+    /// <summary>把同一个 curl 应用到双手五指（没有实时数据时的测试入口）。</summary>
+    private void ApplyManualPose(float curl)
     {
-        if (_applyingPose)
+        var curls = new[] { curl, curl, curl, curl, curl };
+        foreach (var glove in _gloves)
         {
-            return;
-        }
-
-        _applyingPose = true;
-        try
-        {
-            var curls = new[] { curl, curl, curl, curl, curl };
-            foreach (var glove in _gloves)
-            {
-                glove.ApplyPose(curls);
-            }
-        }
-        finally
-        {
-            _applyingPose = false;
+            glove.ApplyPose(curls);
         }
     }
 
     private void OnCurlSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (!_built || CurlText is null)
+        if (!_built || CurlText is null || _suppressSliderEvent)
+        {
+            return;
+        }
+
+        // 有实时数据时滑杆只显示，不让手动值覆盖
+        if ((DateTime.UtcNow - _lastLiveUpdateUtc) < LiveDataTimeout)
         {
             return;
         }
 
         var value = (float)Math.Clamp(e.NewValue, 0, 1);
         CurlText.Text = $"{value * 100:0}%";
-        ApplyPose(value);
+        ApplyManualPose(value);
     }
 
     private void AddPlaceholderHand(double offsetX)
@@ -239,17 +289,23 @@ public partial class PreviewPage : UserControl
 
         for (var i = 0; i < _gloves.Count; i++)
         {
-            var glove = _gloves[i];
-            var offset = i == 0 ? -0.12 : 0.12;
-            var local = glove.FitBounds;
-            var transformed = new Rect3D(
-                local.X + offset,
-                local.Y,
-                local.Z,
-                local.SizeX,
-                local.SizeY,
-                local.SizeZ);
-            bounds.Union(transformed);
+            var local = _gloves[i].FitBounds;
+            if (local.IsEmpty)
+            {
+                continue;
+            }
+
+            var transform = i < _gloveTransforms.Count ? _gloveTransforms[i] : Transform3D.Identity;
+
+            // 把局部包围盒的 8 个角变换到世界空间
+            for (var corner = 0; corner < 8; corner++)
+            {
+                var point = new Point3D(
+                    local.X + (((corner & 1) == 0) ? 0 : local.SizeX),
+                    local.Y + (((corner & 2) == 0) ? 0 : local.SizeY),
+                    local.Z + (((corner & 4) == 0) ? 0 : local.SizeZ));
+                bounds.Union(transform.Transform(point));
+            }
         }
 
         if (bounds.IsEmpty)
