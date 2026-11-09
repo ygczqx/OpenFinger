@@ -28,6 +28,8 @@ public sealed class SkinnedGlove
     private readonly double[][] _bindJointLocal;
     private readonly int[] _jointParent;
     private readonly Mat4[] _openLocalInverse = new Mat4[BoneCount];
+    private readonly Mat4[] _alignment = new Mat4[BoneCount];
+    private readonly (double X, double Y, double Z)[] _bindTranslation = new (double, double, double)[BoneCount];
     private readonly Mat4[] _skinMatrices = new Mat4[BoneCount];
     private readonly Point3D[] _skinnedPositions;
     private readonly Vector3D[] _skinnedNormals;
@@ -71,7 +73,15 @@ public sealed class SkinnedGlove
         var openLocal = HandPose.Evaluate(right, Array.Empty<float>());
         for (var bone = 0; bone < BoneCount; bone++)
         {
-            _openLocalInverse[bone] = ToLocalMatrix(openLocal[bone]).InverseRigid();
+            var openMatrix = ToLocalMatrix(openLocal[bone]);
+            _openLocalInverse[bone] = openMatrix.InverseRigid();
+
+            var bind = Mat4.FromArray(_bindJointLocal[bone]);
+            _bindTranslation[bone] = (bind[0, 3], bind[1, 3], bind[2, 3]);
+
+            // 骨骼轴向对齐：Aligment = 模型绑定旋转 × 驱动张开旋转⁻¹
+            // 这样把驱动姿态的旋转套进来时，会用模型自己的骨骼坐标系。
+            _alignment[bone] = Mat4.Multiply(RotationOnly(bind), RotationOnly(openMatrix).InverseRigid());
         }
 
         _mesh = new MeshGeometry3D
@@ -95,6 +105,20 @@ public sealed class SkinnedGlove
         bounds.Union(CurrentBounds());
         ApplyPose(new[] { 0f, 0f, 0f, 0f, 0f });
         FitBounds = bounds;
+    }
+
+    private static Mat4 RotationOnly(Mat4 matrix)
+    {
+        var result = Mat4.Identity();
+        for (var row = 0; row < 3; row++)
+        {
+            for (var col = 0; col < 3; col++)
+            {
+                result[row, col] = matrix[row, col];
+            }
+        }
+
+        return result;
     }
 
     private static Mat4 ToLocalMatrix(BonePose pose)
@@ -124,9 +148,13 @@ public sealed class SkinnedGlove
         var world = new Mat4[BoneCount];
         for (var bone = 0; bone < BoneCount; bone++)
         {
-            // Δ = openLocal⁻¹ · poseLocal，再挂到模型的绑定局部变换上
-            var delta = Mat4.Multiply(_openLocalInverse[bone], ToLocalMatrix(local[bone]));
-            modelLocal[bone] = Mat4.Multiply(Mat4.FromArray(_bindJointLocal[bone]), delta);
+            // 驱动旋转先经过轴向对齐，再套到模型骨骼上；平移保留模型骨长
+            var aligned = Mat4.Multiply(_alignment[bone], RotationOnly(ToLocalMatrix(local[bone])));
+            var t = _bindTranslation[bone];
+            aligned[0, 3] = t.X;
+            aligned[1, 3] = t.Y;
+            aligned[2, 3] = t.Z;
+            modelLocal[bone] = aligned;
         }
 
         for (var bone = 0; bone < BoneCount; bone++)
