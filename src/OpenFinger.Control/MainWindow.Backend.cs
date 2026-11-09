@@ -6516,7 +6516,10 @@ public partial class MainWindow
         var repositoryRoot = FirmwareTools.ResolveRepositoryRoot();
         var sourceDriverPath = NormalizePathValue(Path.Combine(repositoryRoot, "src", "drivers", "openfinger"));
         var packageDriverPath = NormalizePathValue(Path.Combine(repositoryRoot, "drivers", "openfinger"));
-        var expectedDriverPath = IsDriverPackageReady(sourceDriverPath) ? sourceDriverPath : packageDriverPath;
+        var bundledDriverPath = NormalizePathValue(Path.Combine(repositoryRoot, "Driver"));
+        // 源码树 → 包树 → 便携版/安装器的 Driver/ 目录
+        var expectedDriverPath = new[] { sourceDriverPath, packageDriverPath, bundledDriverPath }
+            .FirstOrDefault(IsDriverPackageReady) ?? bundledDriverPath;
         var filesReady = IsDriverPackageReady(expectedDriverPath);
         var currentBuildText = GetDriverBuildLabel(expectedDriverPath);
 
@@ -6555,13 +6558,45 @@ public partial class MainWindow
     private static string ResolveSteamVrRuntimePath()
     {
         var openVrPaths = TryReadOpenVrPaths();
-        return openVrPaths.RuntimePaths.FirstOrDefault() ?? string.Empty;
+        var fromPaths = openVrPaths.RuntimePaths.FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(fromPaths))
+        {
+            return fromPaths;
+        }
+
+        var steamPath = ResolveSteamInstallPath();
+        if (string.IsNullOrWhiteSpace(steamPath))
+        {
+            return string.Empty;
+        }
+
+        var steamVr = Path.Combine(steamPath, "steamapps", "common", "SteamVR");
+        return Directory.Exists(steamVr) ? steamVr : string.Empty;
     }
 
     private static string ResolveSteamVrConfigDirectory()
     {
         var openVrPaths = TryReadOpenVrPaths();
-        return openVrPaths.ConfigPaths.FirstOrDefault() ?? @"A:\Steam\config";
+        var fromPaths = openVrPaths.ConfigPaths.FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(fromPaths))
+        {
+            return fromPaths;
+        }
+
+        var runtime = ResolveSteamVrRuntimePath();
+        if (!string.IsNullOrWhiteSpace(runtime))
+        {
+            var config = Path.GetFullPath(Path.Combine(runtime, "..", "..", "..", "config"));
+            if (Directory.Exists(config))
+            {
+                return config;
+            }
+        }
+
+        var steamPath = ResolveSteamInstallPath();
+        return string.IsNullOrWhiteSpace(steamPath)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "openvr")
+            : Path.Combine(steamPath, "config");
     }
 
     private static string ResolveSteamVrSettingsPath()
@@ -6569,15 +6604,50 @@ public partial class MainWindow
         return Path.Combine(ResolveSteamVrConfigDirectory(), "steamvr.vrsettings");
     }
 
+    /// <summary>从注册表读 Steam 安装目录，读不到返回空串。</summary>
+    private static string ResolveSteamInstallPath()
+    {
+        var candidates = new[]
+        {
+            (Microsoft.Win32.RegistryHive.CurrentUser, @"Software\Valve\Steam"),
+            (Microsoft.Win32.RegistryHive.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam"),
+            (Microsoft.Win32.RegistryHive.LocalMachine, @"SOFTWARE\Valve\Steam")
+        };
+
+        foreach (var (hive, subKey) in candidates)
+        {
+            try
+            {
+                using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, Microsoft.Win32.RegistryView.Registry64);
+                using var key = baseKey.OpenSubKey(subKey);
+                if (key?.GetValue("SteamPath") is string path && !string.IsNullOrWhiteSpace(path))
+                {
+                    return path.Replace('/', Path.DirectorySeparatorChar);
+                }
+            }
+            catch
+            {
+                // 没有这个键就继续下一个
+            }
+        }
+
+        return string.Empty;
+    }
+
     private static string ResolveVrPathRegExecutable()
     {
         var runtimePath = ResolveSteamVrRuntimePath();
+        var steamPath = ResolveSteamInstallPath();
+        var steamVrFromSteam = string.IsNullOrWhiteSpace(steamPath)
+            ? string.Empty
+            : Path.Combine(steamPath, "steamapps", "common", "SteamVR");
+
         foreach (var candidate in new[]
                  {
                      Path.Combine(runtimePath, "bin", "win64", "vrpathreg.exe"),
                      Path.Combine(runtimePath, "bin", "win32", "vrpathreg.exe"),
-                     @"A:\Steam\steamapps\common\SteamVR\bin\win64\vrpathreg.exe",
-                     @"A:\Steam\steamapps\common\SteamVR\bin\win32\vrpathreg.exe"
+                     Path.Combine(steamVrFromSteam, "bin", "win64", "vrpathreg.exe"),
+                     Path.Combine(steamVrFromSteam, "bin", "win32", "vrpathreg.exe")
                  })
         {
             if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))

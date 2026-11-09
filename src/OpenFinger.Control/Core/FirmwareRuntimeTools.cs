@@ -29,7 +29,10 @@ public sealed class FirmwareTools
             var isPackageTree = File.Exists(Path.Combine(dir.FullName, "VERSION"))
                 && Directory.Exists(Path.Combine(dir.FullName, "drivers", "openfinger"));
 
-            if (isSourceTree || isPackageTree)
+            // 便携版/安装器把驱动放在 Driver/ 下，且包根不带 VERSION
+            var isDriverBundleTree = File.Exists(Path.Combine(dir.FullName, "Driver", "driver.vrdrivermanifest"));
+
+            if (isSourceTree || isPackageTree || isDriverBundleTree)
             {
                 return dir.FullName;
             }
