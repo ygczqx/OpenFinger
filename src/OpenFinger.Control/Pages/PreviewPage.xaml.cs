@@ -286,14 +286,36 @@ public partial class PreviewPage : UserControl
         group.Children.Add(skeleton.Group);
         _skeletons.Add(skeleton);
 
-        // 目标：手背朝向观察者、指尖朝上（SteamVR Home 的默认视角）。
-        // 模型原生手心朝 ±X，绕 Y 轴左右各转 90° 把手心转向屏幕内侧，手背就朝向观察者。
+        // 用张开姿态的基向量把模型摆正：
+        // 手掌横向 → 屏幕 X，指尖方向 → 屏幕 Y（朝上），掌背法线 → 屏幕 Z（朝向观察者）
+        // 基向量映射：掌心横向 → 屏幕 X，指尖方向 → 屏幕 Y（朝上），掌面法线 → 屏幕 Z（朝观察者）
+        // 基向量取模型空间（glove.FrameBasis），和网格坐标一致
+        var basis = glove.FrameBasis;
+
+        // 左右手套是镜像资产：如果两只手都用各自的基向量映射，显示结果会互为镜像，
+        // 表现为“一只手背朝上、一只手心朝上”。把左手的横向轴取反，两边就显示同一面。
+        if (!right)
+        {
+            var flippedX = new Vector3D(-basis.X.X, -basis.X.Y, -basis.X.Z);
+            var flippedZ = Vector3D.CrossProduct(flippedX, basis.Y);
+            basis = (flippedX, basis.Y, flippedZ, basis.Wrist);
+        }
+
+        var basisMatrix = new Matrix3D(
+            basis.X.X, basis.X.Y, basis.X.Z, 0,
+            basis.Y.X, basis.Y.Y, basis.Y.Z, 0,
+            basis.Z.X, basis.Z.Y, basis.Z.Z, 0,
+            0, 0, 0, 1);
+
         var transform = new Transform3DGroup();
-        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), right ? 90 : -90)));
-        // 手背已经朝向观察者，但手指是横着的，再在屏幕平面内转回朝上
-        // 指尖朝上（不倾斜）
-        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), right ? 90 : -90)));
-        transform.Children.Add(new TranslateTransform3D(offsetX, 0, 0));
+        transform.Children.Add(new MatrixTransform3D(basisMatrix));
+
+        // 两只手绕原点旋转后腕部位置不同，这里统一把手腕移到同一高度
+        var rotated = transform.Transform(basis.Wrist);
+        transform.Children.Add(new TranslateTransform3D(
+            offsetX - rotated.X,
+            -rotated.Y,
+            -rotated.Z));
         group.Transform = transform;
 
         _sceneRoot.Children.Add(group);
