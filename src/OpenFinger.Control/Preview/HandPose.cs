@@ -1,0 +1,144 @@
+using System.Windows.Media.Media3D;
+
+namespace OpenFinger.Control.Preview;
+
+public readonly record struct BonePose(Vector3D Position, Quaternion Rotation);
+
+/// <summary>
+/// 与驱动同一套 31 骨姿态：OpenVR 骨骼顺序 + Valve Index 张开/握拳参考姿态。
+/// 预览和 SteamVR 里看到的手因此保持一致。
+/// </summary>
+public static class HandPose
+{
+    public const int BoneCount = 31;
+
+    /// <summary>OpenVR 手部骨骼层级：0=root 1=wrist，2..25 五指，26..30 指尖 aux。</summary>
+    public static readonly int[] Parent =
+    {
+        -1, 0,
+        1, 2, 3, 4,
+        1, 6, 7, 8, 9,
+        1, 11, 12, 13, 14,
+        1, 16, 17, 18, 19,
+        1, 21, 22, 23, 24,
+        5, 10, 15, 20, 25,
+    };
+
+    public static int FingerOf(int bone)
+    {
+        if (bone >= 2 && bone <= 5) return 0;
+        if (bone >= 6 && bone <= 10) return 1;
+        if (bone >= 11 && bone <= 15) return 2;
+        if (bone >= 16 && bone <= 20) return 3;
+        if (bone >= 21 && bone <= 25) return 4;
+        if (bone >= 26 && bone <= 30) return bone - 26;
+        return -1;
+    }
+
+    /// <summary>按五指 curl（0=张开，1=握拳）在 open/fist 参考姿态之间插值。</summary>
+    public static BonePose[] Evaluate(bool right, IReadOnlyList<float> curls)
+    {
+        var open = right ? HandPoseTables.RightOpen : HandPoseTables.LeftOpen;
+        var fist = right ? HandPoseTables.RightFist : HandPoseTables.LeftFist;
+
+        var result = new BonePose[BoneCount];
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            var finger = FingerOf(bone);
+            var t = finger < 0 ? 0.0 : Math.Clamp(curls.Count > finger ? curls[finger] : 0f, 0f, 1f);
+
+            var offset = bone * 8;
+            var position = new Vector3D(
+                Lerp(open[offset], fist[offset], t),
+                Lerp(open[offset + 1], fist[offset + 1], t),
+                Lerp(open[offset + 2], fist[offset + 2], t));
+
+            var openRotation = new Quaternion(open[offset + 5], open[offset + 6], open[offset + 7], open[offset + 4]);
+            var fistRotation = new Quaternion(fist[offset + 5], fist[offset + 6], fist[offset + 7], fist[offset + 4]);
+            result[bone] = new BonePose(position, Slerp(openRotation, fistRotation, t));
+        }
+
+        return result;
+    }
+
+    /// <summary>把局部变换合成为世界变换。</summary>
+    public static BonePose[] ComputeWorld(BonePose[] local)
+    {
+        var world = new BonePose[BoneCount];
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            var parent = Parent[bone];
+            if (parent < 0)
+            {
+                world[bone] = local[bone];
+                continue;
+            }
+
+            var parentPose = world[parent];
+            var rotated = Rotate(parentPose.Rotation, local[bone].Position);
+            world[bone] = new BonePose(
+                parentPose.Position + rotated,
+                Quaternion.Multiply(parentPose.Rotation, local[bone].Rotation));
+        }
+
+        return world;
+    }
+
+    public static Matrix3D ToMatrix(BonePose pose)
+    {
+        var q = pose.Rotation;
+        var x = q.X;
+        var y = q.Y;
+        var z = q.Z;
+        var w = q.W;
+
+        return new Matrix3D(
+            1 - (2 * ((y * y) + (z * z))), 2 * ((x * y) + (z * w)), 2 * ((x * z) - (y * w)), 0,
+            2 * ((x * y) - (z * w)), 1 - (2 * ((x * x) + (z * z))), 2 * ((y * z) + (x * w)), 0,
+            2 * ((x * z) + (y * w)), 2 * ((y * z) - (x * w)), 1 - (2 * ((x * x) + (y * y))), 0,
+            pose.Position.X, pose.Position.Y, pose.Position.Z, 1);
+    }
+
+    private static double Lerp(double a, double b, double t) => a + ((b - a) * t);
+
+    private static Vector3D Rotate(Quaternion rotation, Vector3D vector)
+    {
+        var q = new Vector3D(rotation.X, rotation.Y, rotation.Z);
+        var uv = Vector3D.CrossProduct(q, vector);
+        var uuv = Vector3D.CrossProduct(q, uv);
+        return vector + (((uv * rotation.W) + uuv) * 2.0);
+    }
+
+    private static Quaternion Slerp(Quaternion a, Quaternion b, double t)
+    {
+        var dot = (a.W * b.W) + (a.X * b.X) + (a.Y * b.Y) + (a.Z * b.Z);
+        if (dot < 0)
+        {
+            b = new Quaternion(-b.X, -b.Y, -b.Z, -b.W);
+            dot = -dot;
+        }
+
+        double wa;
+        double wb;
+        if (dot > 0.9995)
+        {
+            wa = 1.0 - t;
+            wb = t;
+        }
+        else
+        {
+            var theta = Math.Acos(Math.Clamp(dot, -1.0, 1.0));
+            var sinTheta = Math.Sin(theta);
+            wa = Math.Sin((1.0 - t) * theta) / sinTheta;
+            wb = Math.Sin(t * theta) / sinTheta;
+        }
+
+        var result = new Quaternion(
+            (float)((wa * a.X) + (wb * b.X)),
+            (float)((wa * a.Y) + (wb * b.Y)),
+            (float)((wa * a.Z) + (wb * b.Z)),
+            (float)((wa * a.W) + (wb * b.W)));
+        result.Normalize();
+        return result;
+    }
+}

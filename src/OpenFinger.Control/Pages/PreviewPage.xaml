@@ -24,6 +24,29 @@
                         <Viewport3D x:Name="HandViewport" />
                     </Border>
 
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Center"
+                                Margin="0,14,0,0">
+                        <TextBlock Text="测试 curl"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource BrushSubText}"
+                                   FontSize="12"
+                                   Margin="0,0,10,0" />
+                        <Slider x:Name="CurlSlider"
+                                Width="220"
+                                Minimum="0"
+                                Maximum="1"
+                                Value="0"
+                                VerticalAlignment="Center"
+                                ValueChanged="OnCurlSliderChanged" />
+                        <TextBlock x:Name="CurlText"
+                                   Text="0%"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource BrushSubText}"
+                                   FontSize="12"
+                                   Margin="10,0,0,0" />
+                    </StackPanel>
+
                     <TextBlock x:Name="StatusText"
                                Text="正在加载手套模型…"
                                Foreground="{DynamicResource BrushSubText}"

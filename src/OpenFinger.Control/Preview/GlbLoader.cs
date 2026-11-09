@@ -27,7 +27,13 @@ public static class GlbLoader
         public double Roughness;
 
         public List<string> JointNames = new();
-        public Matrix3D[] InverseBindMatrices = Array.Empty<Matrix3D>();
+        public double[][] InverseBindMatrices = Array.Empty<double[]>();
+        /// <summary>模型自己的绑定姿态（每个关节的绑定世界矩阵），按 skin.joints 顺序。</summary>
+        public double[][] BindJointWorld = Array.Empty<double[]>();
+        /// <summary>每个关节的绑定局部矩阵（列主序）。</summary>
+        public double[][] BindJointLocal = Array.Empty<double[]>();
+        /// <summary>每个关节在 skin 顺序里的父关节下标，-1 表示根。</summary>
+        public int[] JointParent = Array.Empty<int>();
         public ushort[] JointIndices = Array.Empty<ushort>();   // 每顶点 4 个
         public float[] JointWeights = Array.Empty<float>();     // 每顶点 4 个
 
@@ -126,10 +132,134 @@ public static class GlbLoader
             {
                 model.InverseBindMatrices = ReadMatrices(accessors, bufferViews, bin, ibmAccessor);
             }
+
+            model.BindJointWorld = ComputeJointBindWorld(nodes, skin);
+            PopulateJointHierarchy(nodes, skin, model);
         }
 
         ReadMaterial(root, accessors, bufferViews, bin, primitive, model);
         return model;
+    }
+
+    private static double[][] ComputeJointBindWorld(JsonElement[] nodes, JsonElement skin)
+    {
+        var parentOf = new Dictionary<int, int>();
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            if (!nodes[i].TryGetProperty("children", out var children))
+            {
+                continue;
+            }
+
+            foreach (var child in children.EnumerateArray())
+            {
+                parentOf[child.GetInt32()] = i;
+            }
+        }
+
+        var worldCache = new Dictionary<int, Mat4>();
+        Mat4 WorldOf(int nodeIndex)
+        {
+            if (worldCache.TryGetValue(nodeIndex, out var cached))
+            {
+                return cached;
+            }
+
+            var local = ReadNodeLocal(nodeIndex, nodes);
+            var world = parentOf.TryGetValue(nodeIndex, out var parent)
+                ? Mat4.Multiply(WorldOf(parent), local)
+                : local;
+            worldCache[nodeIndex] = world;
+            return world;
+        }
+
+        var joints = skin.GetProperty("joints").EnumerateArray().ToArray();
+        var result = new double[joints.Length][];
+        for (var i = 0; i < joints.Length; i++)
+        {
+            result[i] = WorldOf(joints[i].GetInt32()).M;
+        }
+
+        return result;
+    }
+
+    private static void PopulateJointHierarchy(JsonElement[] nodes, JsonElement skin, GlbModel model)
+    {
+        var joints = skin.GetProperty("joints").EnumerateArray().Select(v => v.GetInt32()).ToArray();
+        var slotOfNode = new Dictionary<int, int>();
+        for (var i = 0; i < joints.Length; i++)
+        {
+            slotOfNode[joints[i]] = i;
+        }
+
+        var parentOfNode = new Dictionary<int, int>();
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            if (!nodes[i].TryGetProperty("children", out var children))
+            {
+                continue;
+            }
+
+            foreach (var child in children.EnumerateArray())
+            {
+                parentOfNode[child.GetInt32()] = i;
+            }
+        }
+
+        model.BindJointLocal = new double[joints.Length][];
+        model.JointParent = new int[joints.Length];
+        for (var slot = 0; slot < joints.Length; slot++)
+        {
+            model.BindJointLocal[slot] = ReadNodeLocal(joints[slot], nodes).M;
+            model.JointParent[slot] = parentOfNode.TryGetValue(joints[slot], out var parent)
+                && slotOfNode.TryGetValue(parent, out var parentSlot)
+                ? parentSlot
+                : -1;
+        }
+    }
+
+    private static Mat4 ReadNodeLocal(int nodeIndex, JsonElement[] nodes)
+    {
+        var node = nodes[nodeIndex];
+        if (node.TryGetProperty("matrix", out var matrixElement))
+        {
+            var values = matrixElement.EnumerateArray().Select(v => v.GetDouble()).ToArray();
+            return Mat4.FromArray(values);
+        }
+
+        var tx = 0.0; var ty = 0.0; var tz = 0.0;
+        if (node.TryGetProperty("translation", out var translation) && translation.GetArrayLength() >= 3)
+        {
+            tx = translation[0].GetDouble();
+            ty = translation[1].GetDouble();
+            tz = translation[2].GetDouble();
+        }
+
+        var qx = 0.0; var qy = 0.0; var qz = 0.0; var qw = 1.0;
+        if (node.TryGetProperty("rotation", out var rotation) && rotation.GetArrayLength() >= 4)
+        {
+            qx = rotation[0].GetDouble();
+            qy = rotation[1].GetDouble();
+            qz = rotation[2].GetDouble();
+            qw = rotation[3].GetDouble();
+        }
+
+        var matrix = Mat4.FromQuaternionTranslation(qx, qy, qz, qw, tx, ty, tz);
+
+        if (node.TryGetProperty("scale", out var scale) && scale.GetArrayLength() >= 3)
+        {
+            var sx = scale[0].GetDouble();
+            var sy = scale[1].GetDouble();
+            var sz = scale[2].GetDouble();
+            for (var row = 0; row < 3; row++)
+            {
+                matrix[row, 0] *= sx;
+                matrix[row, 1] *= sy;
+                matrix[row, 2] *= sz;
+            }
+        }
+
+        return matrix;
     }
 
     private static void ReadMaterial(
@@ -343,14 +473,14 @@ public static class GlbLoader
         return result;
     }
 
-    private static Matrix3D[] ReadMatrices(JsonElement[] accessors, JsonElement[] views, ArraySegment<byte> bin, JsonElement accessorElement)
+    private static double[][] ReadMatrices(JsonElement[] accessors, JsonElement[] views, ArraySegment<byte> bin, JsonElement accessorElement)
     {
         var accessor = accessors[accessorElement.GetInt32()];
         var (view, stride) = ResolveView(accessor, views);
         var count = accessor.GetProperty("count").GetInt32();
         var start = view.TryGetProperty("byteOffset", out var viewOffset) ? viewOffset.GetInt32() : 0;
 
-        var result = new Matrix3D[count];
+        var result = new double[count][];
         for (var i = 0; i < count; i++)
         {
             var offset = start + i * stride;
@@ -360,12 +490,8 @@ public static class GlbLoader
                 values[c] = ReadSingle(bin, offset + (c * 4));
             }
 
-            // glTF 是列主序，WPF Matrix3D 的构造函数按行主序接收
-            result[i] = new Matrix3D(
-                values[0], values[1], values[2], values[3],
-                values[4], values[5], values[6], values[7],
-                values[8], values[9], values[10], values[11],
-                values[12], values[13], values[14], values[15]);
+            // 保持 glTF 的列主序原样，后续统一用 Mat4 运算
+            result[i] = values;
         }
 
         return result;

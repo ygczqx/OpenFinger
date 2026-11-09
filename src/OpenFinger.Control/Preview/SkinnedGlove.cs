@@ -1,0 +1,221 @@
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
+
+namespace OpenFinger.Control.Preview;
+
+/// <summary>
+/// 带 CPU 蒙皮的手套模型：用 31 骨姿态每帧重算顶点，贴到 WPF 的 MeshGeometry3D 上。
+///
+/// 蒙皮矩阵全部用 Mat4（列向量约定）计算，和 glTF 一致：
+///   p' = jointWorld · IBM · p
+///
+/// 姿态是"相对张开姿态的局部增量"，直接挂在模型的绑定关节上：
+///   Δ = openLocal⁻¹ · poseLocal      （关节局部空间）
+///   modelLocal = bindLocal · Δ
+///   world = world(parent) · modelLocal
+/// 张开姿态时 Δ = I，world 就是绑定骨架，skin = world · IBM = I，回到绑定姿态。
+/// </summary>
+public sealed class SkinnedGlove
+{
+    private const int BoneCount = HandPose.BoneCount;
+
+    private readonly GlbLoader.GlbModel _model;
+    private readonly bool _right;
+    private readonly MeshGeometry3D _mesh;
+    private readonly Point3D[] _bindPositions;
+    private readonly Vector3D[] _bindNormals;
+    private readonly double[][] _inverseBind;
+    private readonly double[][] _bindJointLocal;
+    private readonly int[] _jointParent;
+    private readonly Mat4[] _openLocalInverse = new Mat4[BoneCount];
+    private readonly Mat4[] _skinMatrices = new Mat4[BoneCount];
+    private readonly Point3D[] _skinnedPositions;
+    private readonly Vector3D[] _skinnedNormals;
+
+    public GeometryModel3D GeometryModel { get; }
+
+    public int VertexCount => _bindPositions.Length;
+
+    /// <summary>张开与握拳两种姿态的联合包围盒，用于固定相机取景。</summary>
+    public Rect3D FitBounds { get; }
+
+    public SkinnedGlove(GlbLoader.GlbModel model, Material material, bool right)
+    {
+        _model = model;
+        _right = right;
+
+        _bindPositions = model.Positions.ToArray();
+        _bindNormals = model.Normals.Count == model.Positions.Count
+            ? model.Normals.ToArray()
+            : Enumerable.Repeat(new Vector3D(0, 0, 1), model.Positions.Count).ToArray();
+
+        _inverseBind = model.InverseBindMatrices.Length == BoneCount
+            ? model.InverseBindMatrices
+            : Enumerable.Range(0, BoneCount).Select(_ => Mat4.Identity().M).ToArray();
+
+        _bindJointLocal = model.BindJointLocal.Length == BoneCount
+            ? model.BindJointLocal
+            : Enumerable.Range(0, BoneCount).Select(_ => Mat4.Identity().M).ToArray();
+
+        _jointParent = model.JointParent.Length == BoneCount
+            ? model.JointParent
+            : HandPose.Parent;
+
+        _skinnedPositions = new Point3D[_bindPositions.Length];
+        _skinnedNormals = new Vector3D[_bindPositions.Length];
+
+        var openLocal = HandPose.Evaluate(right, Array.Empty<float>());
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            _openLocalInverse[bone] = ToLocalMatrix(openLocal[bone]).InverseRigid();
+        }
+
+        _mesh = new MeshGeometry3D
+        {
+            TriangleIndices = model.Indices,
+            TextureCoordinates = model.TextureCoordinates,
+        };
+
+        for (var i = 0; i < _bindPositions.Length; i++)
+        {
+            _mesh.Positions.Add(_bindPositions[i]);
+            _mesh.Normals.Add(_bindNormals[i]);
+        }
+
+        GeometryModel = new GeometryModel3D(_mesh, material);
+
+        // 取景框用张开 + 握拳的并集，避免弯曲时手忽远忽近
+        ApplyPose(new[] { 0f, 0f, 0f, 0f, 0f });
+        var bounds = CurrentBounds();
+        ApplyPose(new[] { 1f, 1f, 1f, 1f, 1f });
+        bounds.Union(CurrentBounds());
+        ApplyPose(new[] { 0f, 0f, 0f, 0f, 0f });
+        FitBounds = bounds;
+    }
+
+    private static Mat4 ToLocalMatrix(BonePose pose)
+    {
+        var q = pose.Rotation;
+        var p = pose.Position;
+        return Mat4.FromQuaternionTranslation(q.X, q.Y, q.Z, q.W, p.X, p.Y, p.Z);
+    }
+
+    private Rect3D CurrentBounds()
+    {
+        var bounds = Rect3D.Empty;
+        foreach (var position in _skinnedPositions)
+        {
+            bounds.Union(position);
+        }
+
+        return bounds;
+    }
+
+    /// <summary>应用五指 curl（0=张开，1=握拳）。</summary>
+    public void ApplyPose(IReadOnlyList<float> curls)
+    {
+        var local = HandPose.Evaluate(_right, curls);
+
+        var modelLocal = new Mat4[BoneCount];
+        var world = new Mat4[BoneCount];
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            // Δ = openLocal⁻¹ · poseLocal，再挂到模型的绑定局部变换上
+            var delta = Mat4.Multiply(_openLocalInverse[bone], ToLocalMatrix(local[bone]));
+            modelLocal[bone] = Mat4.Multiply(Mat4.FromArray(_bindJointLocal[bone]), delta);
+        }
+
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            var parent = _jointParent[bone];
+            world[bone] = parent >= 0 && parent < BoneCount
+                ? Mat4.Multiply(world[parent], modelLocal[bone])
+                : modelLocal[bone];
+            _skinMatrices[bone] = Mat4.Multiply(world[bone], Mat4.FromArray(_inverseBind[bone]));
+        }
+
+        var joints = _model.JointIndices;
+        var weights = _model.JointWeights;
+        var hasSkin = joints.Length >= _bindPositions.Length * 4 && weights.Length >= _bindPositions.Length * 4;
+
+        for (var vertex = 0; vertex < _bindPositions.Length; vertex++)
+        {
+            if (!hasSkin)
+            {
+                _skinnedPositions[vertex] = _bindPositions[vertex];
+                _skinnedNormals[vertex] = _bindNormals[vertex];
+                continue;
+            }
+
+            var bind = _bindPositions[vertex];
+            var normal = _bindNormals[vertex];
+            double px = 0, py = 0, pz = 0;
+            double nx = 0, ny = 0, nz = 0;
+            double weightSum = 0;
+
+            for (var influence = 0; influence < 4; influence++)
+            {
+                var index = (vertex * 4) + influence;
+                var weight = weights[index];
+                if (weight <= 0.0001f)
+                {
+                    continue;
+                }
+
+                var joint = joints[index];
+                if (joint >= BoneCount)
+                {
+                    continue;
+                }
+
+                weightSum += weight;
+                var skin = _skinMatrices[joint];
+                var (x, y, z) = skin.TransformPoint(bind.X, bind.Y, bind.Z);
+                px += x * weight;
+                py += y * weight;
+                pz += z * weight;
+
+                var (dx, dy, dz) = skin.TransformDirection(normal.X, normal.Y, normal.Z);
+                nx += dx * weight;
+                ny += dy * weight;
+                nz += dz * weight;
+            }
+
+            // 这个模型的权重没有归一化（四个权重之和可能到 1.4），必须自己除一下
+            if (weightSum > 1e-6)
+            {
+                px /= weightSum;
+                py /= weightSum;
+                pz /= weightSum;
+                nx /= weightSum;
+                ny /= weightSum;
+                nz /= weightSum;
+            }
+
+            _skinnedPositions[vertex] = new Point3D(px, py, pz);
+            var length = Math.Sqrt((nx * nx) + (ny * ny) + (nz * nz));
+            _skinnedNormals[vertex] = length > 1e-9
+                ? new Vector3D(nx / length, ny / length, nz / length)
+                : normal;
+        }
+
+        var positions = _mesh.Positions;
+        var normals = _mesh.Normals;
+        for (var i = 0; i < positions.Count; i++)
+        {
+            positions[i] = _skinnedPositions[i];
+            normals[i] = _skinnedNormals[i];
+        }
+    }
+
+    public Rect3D GetBindBounds()
+    {
+        var bounds = Rect3D.Empty;
+        foreach (var position in _bindPositions)
+        {
+            bounds.Union(position);
+        }
+
+        return bounds;
+    }
+}

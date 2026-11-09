@@ -1,7 +1,6 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using OpenFinger.Control.Preview;
@@ -11,6 +10,7 @@ namespace OpenFinger.Control.Pages;
 
 /// <summary>
 /// 预览页：加载 SteamVR 自带的 vr_glove 手套模型（slim 版）做双手渲染。
+/// 姿态由 HandPose（与驱动同一套 31 骨表）生成，CPU 蒙皮后写回 WPF 网格。
 /// 模型不随包分发，运行时从本地 SteamVR 目录读取；找不到时退回占位模型。
 /// </summary>
 public partial class PreviewPage : UserControl
@@ -22,6 +22,8 @@ public partial class PreviewPage : UserControl
         UpDirection = new Vector3D(0, 1, 0),
     };
 
+    private readonly List<SkinnedGlove> _gloves = new();
+
     private Point3D _target = new(0, 0, 0);
     private double _distance = 0.6;
     private double _yaw = -25;
@@ -30,6 +32,7 @@ public partial class PreviewPage : UserControl
     private bool _dragging;
     private Point _lastMouse;
     private bool _built;
+    private bool _applyingPose;
 
     public PreviewPage()
     {
@@ -39,7 +42,7 @@ public partial class PreviewPage : UserControl
         SizeChanged += (_, _) => UpdateCamera();
     }
 
-    /// <summary>保留接口：后续把实时 curl/splay 接到骨骼上时使用。</summary>
+    /// <summary>保留接口：M3 会在这里接入实时 curl/splay。</summary>
     public void UpdateHand(IReadOnlyList<FingerRuntimeVm>? fingers)
     {
         _ = fingers;
@@ -55,9 +58,9 @@ public partial class PreviewPage : UserControl
         _built = true;
 
         var lights = new Model3DGroup();
-        lights.Children.Add(new AmbientLight(Color.FromRgb(0x55, 0x55, 0x55)));
-        lights.Children.Add(new DirectionalLight(Color.FromRgb(0xE0, 0xE0, 0xE0), new Vector3D(-0.4, -0.7, -0.6)));
-        lights.Children.Add(new DirectionalLight(Color.FromRgb(0x60, 0x60, 0x60), new Vector3D(0.6, -0.2, 0.5)));
+        lights.Children.Add(new AmbientLight(Color.FromRgb(0x60, 0x60, 0x60)));
+        lights.Children.Add(new DirectionalLight(Color.FromRgb(0xE8, 0xE8, 0xE8), new Vector3D(-0.4, -0.6, -0.7)));
+        lights.Children.Add(new DirectionalLight(Color.FromRgb(0x55, 0x55, 0x55), new Vector3D(0.6, -0.2, 0.6)));
         _sceneRoot.Children.Add(lights);
 
         var loaded = new List<string>();
@@ -69,7 +72,7 @@ public partial class PreviewPage : UserControl
 
         if (leftPath is not null)
         {
-            AddHand(leftPath, offsetX: -0.075);
+            AddGlove(leftPath, right: false, offsetX: -0.12);
             usedDirectory = Path.GetDirectoryName(leftPath);
             loaded.Add("左");
         }
@@ -80,7 +83,7 @@ public partial class PreviewPage : UserControl
 
         if (rightPath is not null)
         {
-            AddHand(rightPath, offsetX: 0.075);
+            AddGlove(rightPath, right: true, offsetX: 0.12);
             usedDirectory ??= Path.GetDirectoryName(rightPath);
             loaded.Add("右");
         }
@@ -96,32 +99,35 @@ public partial class PreviewPage : UserControl
 
         HandViewport.Children.Add(new ModelVisual3D { Content = _sceneRoot });
 
+        if (CurlSlider is not null)
+        {
+            CurlSlider.Value = 0;
+            if (CurlText is not null)
+            {
+                CurlText.Text = "0%";
+            }
+        }
+
+        ApplyPose(0f);
         FitCameraToHands();
 
         StatusText.Text = loaded.Count > 0
             ? $"已加载 SteamVR vr_glove 模型（{(loaded.Count == 2 ? "双手" : loaded[0] + "手")}）"
               + (missing.Count > 0 ? $"，缺少{string.Join("、", missing)}手模型，已用占位" : string.Empty)
-              + $"\n{usedDirectory}"
             : "没有找到 SteamVR 的 vr_glove 模型（请确认 SteamVR 已安装），当前显示占位模型。";
     }
 
-    private void AddHand(string path, double offsetX)
+    private void AddGlove(string path, bool right, double offsetX)
     {
         var model = GlbLoader.Load(path);
-        var mesh = new MeshGeometry3D
-        {
-            Positions = model.Positions,
-            Normals = model.Normals,
-            TextureCoordinates = model.TextureCoordinates,
-            TriangleIndices = model.Indices,
-        };
+        var glove = new SkinnedGlove(model, BuildMaterial(model), right);
 
-        var geometry = new GeometryModel3D(mesh, BuildMaterial(model));
         var group = new Model3DGroup();
-        group.Children.Add(geometry);
+        group.Children.Add(glove.GeometryModel);
         group.Transform = new TranslateTransform3D(offsetX, 0, 0);
 
         _sceneRoot.Children.Add(group);
+        _gloves.Add(glove);
     }
 
     private static Material BuildMaterial(GlbLoader.GlbModel model)
@@ -136,8 +142,43 @@ public partial class PreviewPage : UserControl
             group.Children.Add(new DiffuseMaterial(new SolidColorBrush(model.BaseColorFactor)));
         }
 
-        group.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(0x50, 0x50, 0x50)), 28));
+        group.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(0x40, 0x40, 0x40)), 24));
         return group;
+    }
+
+    /// <summary>把同一个 curl 应用到双手五指（M2 的测试入口）。</summary>
+    private void ApplyPose(float curl)
+    {
+        if (_applyingPose)
+        {
+            return;
+        }
+
+        _applyingPose = true;
+        try
+        {
+            var curls = new[] { curl, curl, curl, curl, curl };
+            foreach (var glove in _gloves)
+            {
+                glove.ApplyPose(curls);
+            }
+        }
+        finally
+        {
+            _applyingPose = false;
+        }
+    }
+
+    private void OnCurlSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_built || CurlText is null)
+        {
+            return;
+        }
+
+        var value = (float)Math.Clamp(e.NewValue, 0, 1);
+        CurlText.Text = $"{value * 100:0}%";
+        ApplyPose(value);
     }
 
     private void AddPlaceholderHand(double offsetX)
@@ -195,28 +236,20 @@ public partial class PreviewPage : UserControl
     private void FitCameraToHands()
     {
         var bounds = Rect3D.Empty;
-        foreach (var child in _sceneRoot.Children)
+
+        for (var i = 0; i < _gloves.Count; i++)
         {
-            if (child is not Model3DGroup group)
-            {
-                continue;
-            }
-
-            var groupTransform = group.Transform;
-            foreach (var model in group.Children)
-            {
-                if (model is not GeometryModel3D { Geometry: MeshGeometry3D mesh } geometry)
-                {
-                    continue;
-                }
-
-                var modelTransform = geometry.Transform;
-                foreach (var p in mesh.Positions)
-                {
-                    var point = modelTransform is null ? p : modelTransform.Transform(p);
-                    bounds.Union(groupTransform is null ? point : groupTransform.Transform(point));
-                }
-            }
+            var glove = _gloves[i];
+            var offset = i == 0 ? -0.12 : 0.12;
+            var local = glove.FitBounds;
+            var transformed = new Rect3D(
+                local.X + offset,
+                local.Y,
+                local.Z,
+                local.SizeX,
+                local.SizeY,
+                local.SizeZ);
+            bounds.Union(transformed);
         }
 
         if (bounds.IsEmpty)
@@ -230,7 +263,7 @@ public partial class PreviewPage : UserControl
             bounds.Z + (bounds.SizeZ / 2));
 
         var radius = Math.Max(bounds.SizeX, Math.Max(bounds.SizeY, bounds.SizeZ)) / 2;
-        _distance = Math.Max(0.2, radius / Math.Tan(Math.PI * _camera.FieldOfView / 360.0) * 1.6);
+        _distance = Math.Max(0.15, radius / Math.Tan(Math.PI * _camera.FieldOfView / 360.0) * 1.5);
         UpdateCamera();
     }
 
@@ -247,14 +280,14 @@ public partial class PreviewPage : UserControl
         _camera.LookDirection = _target - position;
     }
 
-    private void OnHandMouseDown(object sender, MouseButtonEventArgs e)
+    private void OnHandMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         _dragging = true;
         _lastMouse = e.GetPosition(HandHost);
         HandHost.CaptureMouse();
     }
 
-    private void OnHandMouseUp(object sender, MouseButtonEventArgs e)
+    private void OnHandMouseUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         _dragging = false;
         HandHost.ReleaseMouseCapture();
@@ -274,7 +307,7 @@ public partial class PreviewPage : UserControl
         UpdateCamera();
     }
 
-    private void OnHandMouseWheel(object sender, MouseWheelEventArgs e)
+    private void OnHandMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
     {
         _distance = Math.Clamp(_distance * (e.Delta > 0 ? 0.9 : 1.1), 0.05, 5.0);
         UpdateCamera();
