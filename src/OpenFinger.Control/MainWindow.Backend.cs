@@ -6080,18 +6080,10 @@ public partial class MainWindow
             return true;
         }
 
-        for (var i = 0; i < cache.PacketActive.Length && i < cache.Raws.Length; i++)
-        {
-            if (cache.PacketActive[i] && cache.Raws[i] >= 0)
-            {
-                return true;
-            }
-        }
-
-        return _config.Devices.Any(item =>
-            (string.Equals(item.SavedRole, side, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(item.PreferredRole, side, StringComparison.OrdinalIgnoreCase))
-            && IsUdpActive(item.StaIp));
+        // 这里不能再回退到 cache.PacketActive / Raws：那是上一包留下的快照，
+        // 手机关流后它永远保持"有数据"，会让旧手的虚拟控制器一直挂着（SteamVR 显示启用中）。
+        // 在线与否只认"这只手最近 5 秒有没有收到过数据"。
+        return false;
     }
 
     private bool ResolveRuntimeHandStale(RuntimeSideCache cache)
