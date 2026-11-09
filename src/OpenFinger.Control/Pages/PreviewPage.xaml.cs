@@ -291,6 +291,7 @@ public partial class PreviewPage : UserControl
         var transform = new Transform3DGroup();
         transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), right ? 90 : -90)));
         // 手背已经朝向观察者，但手指是横着的，再在屏幕平面内转回朝上
+        // 指尖朝上（不倾斜）
         transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), right ? 90 : -90)));
         transform.Children.Add(new TranslateTransform3D(offsetX, 0, 0));
         group.Transform = transform;
