@@ -148,13 +148,10 @@ public sealed class SkinnedGlove
         var world = new Mat4[BoneCount];
         for (var bone = 0; bone < BoneCount; bone++)
         {
-            // 驱动旋转先经过轴向对齐，再套到模型骨骼上；平移保留模型骨长
-            var aligned = Mat4.Multiply(_alignment[bone], RotationOnly(ToLocalMatrix(local[bone])));
+            // 直接用驱动姿态表的关节旋转，平移保留模型骨长，不做任何轴向对齐
+            var q = local[bone].Rotation;
             var t = _bindTranslation[bone];
-            aligned[0, 3] = t.X;
-            aligned[1, 3] = t.Y;
-            aligned[2, 3] = t.Z;
-            modelLocal[bone] = aligned;
+            modelLocal[bone] = Mat4.FromQuaternionTranslation(q.X, q.Y, q.Z, q.W, t.X, t.Y, t.Z);
         }
 
         for (var bone = 0; bone < BoneCount; bone++)
