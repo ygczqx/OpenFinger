@@ -44,10 +44,12 @@ public partial class PreviewPage : UserControl
         "preview_camera.json");
 
     private Point3D _target = new(0, 0, 0);
-    private double _distance = 0.6;
-    private double _yaw = -25;
-    private double _pitch = 12;
+    private double _distance = 1.0;
+    private double _yaw = 180;
+    private double _pitch = 90;
 
+    // 默认视角：yaw 180 / pitch 90 / 距离 1（pitch 90 时不再自动取景）
+    private bool _hasSavedCamera = true;
     private bool _dragging;
     private Point _lastMouse;
     private bool _built;
@@ -177,6 +179,9 @@ public partial class PreviewPage : UserControl
         }
 
         FitCameraToHands();
+        SaveCameraSettings();
+
+        CameraText.Text = DescribeCamera();
 
         StatusText.Text = loaded.Count > 0
             ? $"已加载 SteamVR vr_glove 模型（{(loaded.Count == 2 ? "双手" : loaded[0] + "手")}）"
@@ -504,14 +509,19 @@ public partial class PreviewPage : UserControl
             bounds.Z + (bounds.SizeZ / 2));
 
         var radius = Math.Max(bounds.SizeX, Math.Max(bounds.SizeY, bounds.SizeZ)) / 2;
-        _distance = Math.Max(0.15, radius / Math.Tan(Math.PI * _camera.FieldOfView / 360.0) * 1.5);
+        if (!_hasSavedCamera)
+        {
+            _distance = Math.Max(0.15, radius / Math.Tan(Math.PI * _camera.FieldOfView / 360.0) * 1.5);
+        }
+
         UpdateCamera();
     }
 
     private void UpdateCamera()
     {
         var yaw = _yaw * Math.PI / 180.0;
-        var pitch = _pitch * Math.PI / 180.0;
+        // pitch = 90 时视线与 up 平行，视图矩阵会退化，限制到 89.9
+        var pitch = Math.Clamp(_pitch, -89.9, 89.9) * Math.PI / 180.0;
         var position = new Point3D(
             _target.X + (_distance * Math.Cos(pitch) * Math.Sin(yaw)),
             _target.Y + (_distance * Math.Sin(pitch)),
@@ -535,6 +545,17 @@ public partial class PreviewPage : UserControl
         SaveCameraSettings();
     }
 
+    private string DescribeCamera()
+        => $"视角 yaw {_yaw:0.#}° / pitch {_pitch:0.#}° / 距离 {_distance:0.###}";
+
+    private void UpdateCameraText()
+    {
+        if (CameraText is not null)
+        {
+            CameraText.Text = DescribeCamera();
+        }
+    }
+
     private void LoadCameraSettings()
     {
         try
@@ -549,6 +570,7 @@ public partial class PreviewPage : UserControl
             {
                 _yaw = yaw.GetDouble();
             }
+            _hasSavedCamera = true;
 
             if (root.TryGetProperty("pitch", out var pitch))
             {
@@ -601,12 +623,14 @@ public partial class PreviewPage : UserControl
         _pitch = Math.Clamp(_pitch - ((now.Y - _lastMouse.Y) * 0.4), -85, 85);
         _lastMouse = now;
         UpdateCamera();
+        UpdateCameraText();
     }
 
     private void OnHandMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
     {
         _distance = Math.Clamp(_distance * (e.Delta > 0 ? 0.9 : 1.1), 0.05, 5.0);
         UpdateCamera();
+        UpdateCameraText();
         SaveCameraSettings();
     }
 }

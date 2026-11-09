@@ -68,6 +68,13 @@
                                 Click="OnSaveScreenshotClick" />
                     </StackPanel>
 
+                    <TextBlock x:Name="CameraText"
+                               Text="视角 -"
+                               HorizontalAlignment="Center"
+                               Foreground="{DynamicResource BrushSubText}"
+                               FontSize="11"
+                               Opacity="0.7"
+                               Margin="0,4,0,0" />
                     <TextBlock x:Name="StatusText"
                                Text="正在加载手套模型…"
                                Foreground="{DynamicResource BrushSubText}"
