@@ -279,9 +279,11 @@ public partial class PreviewPage : UserControl
         group.Children.Add(skeleton.Group);
         _skeletons.Add(skeleton);
 
-        // 模型默认指尖朝上，绕 X 轴转 -90° 让指尖朝前，和 SteamVR Home 的视角一致
+        // 模型默认指尖朝上：先绕 X 轴 -90° 让指尖朝前，再按屏幕平面转正
+        // （左手逆时针 90°，右手顺时针 90°，两侧镜像对称）
         var transform = new Transform3DGroup();
         transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), -90)));
+        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), right ? -90 : 90)));
         transform.Children.Add(new TranslateTransform3D(offsetX, 0, 0));
         group.Transform = transform;
 
