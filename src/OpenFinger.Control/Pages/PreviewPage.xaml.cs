@@ -313,6 +313,10 @@ public partial class PreviewPage : UserControl
         transform.Children.Add(new MatrixTransform3D(basisMatrix));
         // 基向量的 Y 是“骨骼链方向”，实际网格的手指轴是另一个轴，补一次绕 X 的旋转让指尖朝上
         transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), -90)));
+        // 让手背朝向观察者
+        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), 180)));
+        // 上一步会把上下颠倒，绕屏幕法线再转 180° 把指尖转回上方
+        transform.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), 180)));
 
 
         // 两只手绕原点旋转后腕部位置不同，这里统一把手腕移到同一高度
