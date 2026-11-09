@@ -589,8 +589,6 @@ public partial class MainWindow
     }
 
     private bool? _claimHandRole;
-    private bool? _addConMode;
-    private bool _kitRunningBeforeAddCon;
 
     /// <summary>
     /// 共享配置（openfinger_config.json）里 steamvr.claim_hand_role 的当前值。
@@ -686,13 +684,6 @@ public partial class MainWindow
     {
         try
         {
-            if (AddConMode)
-            {
-                SetPinnedStatusLine("AddCon 模式开启中：只提供手指骨架，不启动手柄按键转发。要桥接手柄请先关闭 AddCon。", 6);
-                RefreshUiFromState();
-                return;
-            }
-
             // 手动启动 OpenFingerKit 才打开控制器按键转发，和"启动 SteamVR"彻底解耦。
             var notes = new List<string>();
             if (TrySetSteamVrForwardControllerInputs(true, out var forwardMessage)
@@ -4089,7 +4080,6 @@ public partial class MainWindow
     {
         // 状态页顶部的"当前状态为：手柄/手套"始终与共享配置保持一致（文案很便宜，不必等页面可见）。
         StatusPageView.SetHandRoleMode(ClaimHandRole);
-        StatusPageView.SetAddConMode(AddConMode);
         SyncUsbRuntimeReader();
         var leftDevice = ResolveDeviceForSide("left");
         var rightDevice = ResolveDeviceForSide("right");
@@ -6377,81 +6367,6 @@ public partial class MainWindow
         {
             message = $"更新 SteamVR 设置失败: {ex.Message}";
             return false;
-        }
-    }
-
-    /// <summary>
-    /// AddCon（手指增量）模式：只提供手指骨架，不转发手柄按键。
-    /// 状态直接落在 SteamVR 的 driver_openfinger/forward_controller_inputs 上，
-    /// 与驱动热加载的设置是同一份，因此重启 GUI 后也能保持。
-    /// </summary>
-    public bool AddConMode => _addConMode ??= !ReadForwardControllerInputs();
-
-    private static bool ReadForwardControllerInputs()
-    {
-        try
-        {
-            var settingsPath = ResolveSteamVrSettingsPath();
-            if (File.Exists(settingsPath))
-            {
-                var root = JsonNode.Parse(File.ReadAllText(settingsPath))?.AsObject();
-                if (root?["driver_openfinger"] is JsonObject section
-                    && section["forward_controller_inputs"] is JsonValue value
-                    && value.TryGetValue<bool>(out var enabled))
-                {
-                    return enabled;
-                }
-            }
-        }
-        catch
-        {
-            // 读不到就按默认值：开启转发（普通模式）
-        }
-
-        return true;
-    }
-
-    public async Task ToggleAddConModeAsync()
-    {
-        try
-        {
-            var next = !AddConMode;
-            if (next)
-            {
-                _kitRunningBeforeAddCon = IsBridgeRunning();
-            }
-
-            _addConMode = next;
-            var applied = TrySetSteamVrForwardControllerInputs(!next, out var message);
-
-            if (next)
-            {
-                if (IsBridgeRunning())
-                {
-                    await StopBridgeAsync();
-                }
-            }
-            else if (_kitRunningBeforeAddCon && !IsBridgeRunning())
-            {
-                await StartBridgeAsync();
-            }
-
-            StatusPageView.SetAddConMode(next);
-
-            var note = next
-                ? "AddCon 模式已开启：只提供手指骨架，不转发手柄按键。"
-                : "AddCon 模式已关闭：恢复手柄按键转发（需要 OpenFingerKit 在运行）。";
-            if (!applied && !string.IsNullOrWhiteSpace(message))
-            {
-                note += " " + message;
-            }
-
-            SetPinnedStatusLine(note, 8);
-            RefreshUiFromState();
-        }
-        catch (Exception ex)
-        {
-            SetPinnedStatusLine($"切换 AddCon 模式失败: {ex.Message}", 8);
         }
     }
 

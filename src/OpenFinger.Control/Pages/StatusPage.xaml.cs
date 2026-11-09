@@ -125,24 +125,6 @@ public partial class StatusPage : UserControl
         }
     }
 
-    /// <summary>AddCon（手指增量）模式的开关外观。</summary>
-    public void SetAddConMode(bool enabled)
-    {
-        AddConButton.Content = enabled ? "AddCon · 开" : "AddCon";
-        AddConButton.ToolTip = enabled
-            ? "手指增量模式已开启：只提供手指骨架，不转发手柄按键；点一下恢复桥接"
-            : "手指增量模式：只向 SteamVR 提供手指骨架，不转发手柄按键（类似 Shiftall AddCon 的叠加方式）";
-    }
-
-    private async void OnToggleAddConClick(object sender, RoutedEventArgs e)
-    {
-        var owner = GetOwnerWindow();
-        if (owner is not null)
-        {
-            await owner.ToggleAddConModeAsync();
-        }
-    }
-
     private async void OnUpdateDriverClick(object sender, RoutedEventArgs e)
     {
         var owner = GetOwnerWindow();

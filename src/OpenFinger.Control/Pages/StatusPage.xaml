@@ -42,21 +42,13 @@
                         <TextBlock Text="OpenFingerKit" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
                         <TextBlock x:Name="KitStatusText" Text="等待检测" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushText}" />
                         <TextBlock x:Name="KitDetailText" Margin="0,10,0,0" Foreground="{DynamicResource BrushSubText}" TextWrapping="Wrap" />
-                        <StackPanel Orientation="Horizontal" Margin="0,14,0,0" HorizontalAlignment="Left">
-                            <Button x:Name="KitToggleButton"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    Padding="14,6"
-                                    Content="启动 OpenFingerKit"
-                                    Click="OnToggleKitClick" />
-                            <!-- 手指增量模式开关：只提供手指骨架，不转发手柄按键 -->
-                            <Button x:Name="AddConButton"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    Margin="10,0,0,0"
-                                    Padding="14,6"
-                                    Content="AddCon"
-                                    Click="OnToggleAddConClick"
-                                    ToolTip="手指增量模式：只向 SteamVR 提供手指骨架，不转发手柄按键（类似 Shiftall AddCon 的叠加方式）" />
-                        </StackPanel>
+                        <Button x:Name="KitToggleButton"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="0,14,0,0"
+                                Padding="14,6"
+                                HorizontalAlignment="Left"
+                                Content="启动 OpenFingerKit"
+                                Click="OnToggleKitClick" />
                     </StackPanel>
                 </Border>
 

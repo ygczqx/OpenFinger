@@ -15,10 +15,6 @@ IMU 手套（6 颗 BMI160）：
 
 状态页：
 
-- OpenFingerKit 卡片新增「AddCon」开关（手指增量模式）：开启后只向 SteamVR 提供
-  手指骨架、不转发手柄按键，类似 Shiftall AddCon 的叠加方式；开关状态存在 SteamVR 的
-  `driver_openfinger/forward_controller_inputs`，重启 GUI 后保持。AddCon 开启期间点
-  「启动 OpenFingerKit」不会启动桥接，会提示先关闭 AddCon。
 
 预览页：
 
