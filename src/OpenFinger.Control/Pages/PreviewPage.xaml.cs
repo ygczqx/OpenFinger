@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using OpenFinger.Control.Preview;
 using Color = System.Windows.Media.Color;
@@ -28,6 +29,8 @@ public partial class PreviewPage : UserControl
     private readonly List<SkinnedGlove> _gloves = new();
     private readonly List<Transform3D> _gloveTransforms = new();
     private readonly float[] _liveCurls = new float[5];
+
+    private readonly List<SkeletonVisual> _skeletons = new();
 
     private SkinnedGlove? _leftGlove;
     private SkinnedGlove? _rightGlove;
@@ -80,6 +83,7 @@ public partial class PreviewPage : UserControl
         }
 
         _rightGlove.ApplyPose(_liveCurls);
+        UpdateSkeletons();
 
         // 滑杆只做显示，避免和实时数据打架
         _suppressSliderEvent = true;
@@ -167,6 +171,102 @@ public partial class PreviewPage : UserControl
             : "没有找到 SteamVR 的 vr_glove 模型（请确认 SteamVR 已安装），当前显示占位模型。";
     }
 
+    private sealed class SkeletonVisual
+    {
+        public Model3DGroup Group { get; init; } = new();
+        public List<TranslateTransform3D> Transforms { get; } = new();
+        public SkinnedGlove? Glove { get; init; }
+        public GeometryModel3D? Body { get; init; }
+    }
+
+    private void OnSkeletonToggleChanged(object sender, RoutedEventArgs e)
+    {
+        var visible = SkeletonToggle.IsChecked == true;
+        foreach (var skeleton in _skeletons)
+        {
+            skeleton.Group.Transform = visible ? Transform3D.Identity : new ScaleTransform3D(0, 0, 0);
+            // 骨架模式下隐藏蒙皮网格，只看骨骼点
+            if (skeleton.Body is not null)
+            {
+                skeleton.Body.Transform = visible ? new ScaleTransform3D(0, 0, 0) : null;
+            }
+        }
+
+        if (visible)
+        {
+            UpdateSkeletons();
+        }
+    }
+
+    private void UpdateSkeletons()
+    {
+        foreach (var skeleton in _skeletons)
+        {
+            if (skeleton.Glove is null)
+            {
+                continue;
+            }
+
+            var world = skeleton.Glove.WorldMatrices;
+            for (var bone = 0; bone < world.Count && bone < skeleton.Transforms.Count; bone++)
+            {
+                var m = world[bone];
+                skeleton.Transforms[bone].OffsetX = m[0, 3];
+                skeleton.Transforms[bone].OffsetY = m[1, 3];
+                skeleton.Transforms[bone].OffsetZ = m[2, 3];
+            }
+        }
+    }
+
+    private void OnSaveScreenshotClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "PNG 图片|*.png",
+            FileName = $"openfinger-preview-{DateTime.Now:yyyyMMdd-HHmmss}.png",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            SavePreviewImage(dialog.FileName);
+            StatusText.Text = $"截图已保存：{dialog.FileName}";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"截图保存失败：{ex.Message}";
+        }
+    }
+
+    private void SavePreviewImage(string path)
+    {
+        var dpi = 2.0;
+        var width = Math.Max(1, (int)(HandHost.ActualWidth * dpi));
+        var height = Math.Max(1, (int)(HandHost.ActualHeight * dpi));
+
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+        {
+            context.DrawRectangle(
+                new SolidColorBrush(Color.FromRgb(0x12, 0x14, 0x18)),
+                null,
+                new Rect(0, 0, HandHost.ActualWidth, HandHost.ActualHeight));
+            context.DrawRectangle(new VisualBrush(HandHost), null, new Rect(0, 0, HandHost.ActualWidth, HandHost.ActualHeight));
+        }
+
+        var bitmap = new RenderTargetBitmap(width, height, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(path);
+        encoder.Save(stream);
+    }
+
     private SkinnedGlove AddGlove(string path, bool right, double offsetX)
     {
         var model = GlbLoader.Load(path);
@@ -174,6 +274,10 @@ public partial class PreviewPage : UserControl
 
         var group = new Model3DGroup();
         group.Children.Add(glove.GeometryModel);
+
+        var skeleton = BuildSkeletonVisual(glove, glove.GeometryModel);
+        group.Children.Add(skeleton.Group);
+        _skeletons.Add(skeleton);
 
         // 模型默认指尖朝上，绕 X 轴转 -90° 让指尖朝前，和 SteamVR Home 的视角一致
         var transform = new Transform3DGroup();
@@ -185,6 +289,36 @@ public partial class PreviewPage : UserControl
         _gloves.Add(glove);
         _gloveTransforms.Add(transform);
         return glove;
+    }
+
+    private static SkeletonVisual BuildSkeletonVisual(SkinnedGlove glove, GeometryModel3D body)
+    {
+        var visual = new SkeletonVisual { Glove = glove, Body = body };
+        var colors = new[]
+        {
+            Color.FromRgb(0xFF, 0x44, 0x44),   // thumb
+            Color.FromRgb(0xFF, 0x88, 0x44),   // index
+            Color.FromRgb(0x44, 0xFF, 0x44),   // middle
+            Color.FromRgb(0x44, 0x88, 0xFF),   // ring
+            Color.FromRgb(0xAA, 0x44, 0xFF),   // pinky
+        };
+
+        for (var bone = 0; bone < HandPose.BoneCount; bone++)
+        {
+            var finger = HandPose.FingerOf(bone);
+            var color = finger >= 0 ? colors[finger] : Color.FromRgb(0xCC, 0xCC, 0xCC);
+            var material = new DiffuseMaterial(new SolidColorBrush(color));
+            var mesh = new MeshGeometry3D();
+            var size = bone == 1 ? 0.012 : (bone >= 26 ? 0.004 : 0.006);
+            AddBox(mesh, 0, -size / 2, 0, size, size, size);
+
+            var translate = new TranslateTransform3D();
+            var model = new GeometryModel3D(mesh, material) { Transform = translate };
+            visual.Group.Children.Add(model);
+            visual.Transforms.Add(translate);
+        }
+
+        return visual;
     }
 
     private static Material BuildMaterial(GlbLoader.GlbModel model)
@@ -211,6 +345,8 @@ public partial class PreviewPage : UserControl
         {
             glove.ApplyPose(curls);
         }
+
+        UpdateSkeletons();
     }
 
     private void OnCurlSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

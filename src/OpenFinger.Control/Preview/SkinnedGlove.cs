@@ -31,6 +31,7 @@ public sealed class SkinnedGlove
     private readonly Mat4[] _skinMatrices = new Mat4[BoneCount];
     private readonly Point3D[] _skinnedPositions;
     private readonly Vector3D[] _skinnedNormals;
+    private readonly Mat4[] _world = new Mat4[BoneCount];
 
     public GeometryModel3D GeometryModel { get; }
 
@@ -38,6 +39,9 @@ public sealed class SkinnedGlove
 
     /// <summary>张开与握拳两种姿态的联合包围盒，用于固定相机取景。</summary>
     public Rect3D FitBounds { get; }
+
+    /// <summary>最近一次姿态里每根骨骼的世界变换（列向量约定）。</summary>
+    public IReadOnlyList<Mat4> WorldMatrices => _world;
 
     public SkinnedGlove(GlbLoader.GlbModel model, Material material, bool right)
     {
@@ -132,6 +136,7 @@ public sealed class SkinnedGlove
                 ? Mat4.Multiply(world[parent], modelLocal[bone])
                 : modelLocal[bone];
             _skinMatrices[bone] = Mat4.Multiply(world[bone], Mat4.FromArray(_inverseBind[bone]));
+            _world[bone] = world[bone];
         }
 
         var joints = _model.JointIndices;
