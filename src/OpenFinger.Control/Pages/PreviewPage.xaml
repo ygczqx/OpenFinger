@@ -7,7 +7,32 @@
              mc:Ignorable="d">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="40,36,40,36" MaxWidth="1080">
-            <controls:PageHeader Title="预览" Description="此页内容已清空。" />
+            <controls:PageHeader Title="预览"
+                                 Description="直接加载 SteamVR 自带的 vr_glove 手套模型，在 WPF 里渲染双手。" />
+
+            <Border Style="{StaticResource CardBorderStyle}" Padding="24">
+                <StackPanel>
+                    <Border x:Name="HandHost"
+                            Height="520"
+                            HorizontalAlignment="Stretch"
+                            Background="Transparent"
+                            Cursor="SizeAll"
+                            MouseLeftButtonDown="OnHandMouseDown"
+                            MouseLeftButtonUp="OnHandMouseUp"
+                            MouseMove="OnHandMouseMove"
+                            MouseWheel="OnHandMouseWheel">
+                        <Viewport3D x:Name="HandViewport" />
+                    </Border>
+
+                    <TextBlock x:Name="StatusText"
+                               Text="正在加载手套模型…"
+                               Foreground="{DynamicResource BrushSubText}"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               Margin="0,12,0,0" />
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>
