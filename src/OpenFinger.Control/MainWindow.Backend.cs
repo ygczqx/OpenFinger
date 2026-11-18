@@ -1052,7 +1052,16 @@ public partial class MainWindow
         _suspendFirmwareSelectionSync = true;
         try
         {
-            var dialog = new FirmwareSetupDialog(_vm, package.Summary, package.BootHint)
+            // 同型固件（仅版本不同）：把待刷写板子当前的 GPIO 方案复制到刷写页面
+            var reuseDevicePins = DeviceMatchesPackageType(package);
+            if (reuseDevicePins)
+            {
+                var device = _vm.SelectedDevice!;
+                AppendFriendlyFirmwareLine(
+                    $"检测到同型固件（{device.FirmwareVersion} → {package.Version}），已沿用设备当前 GPIO 配置。");
+            }
+
+            var dialog = new FirmwareSetupDialog(_vm, package.Summary, package.BootHint, reuseDevicePins ? _vm.SelectedDevice : null)
             {
                 Owner = this
             };
@@ -1901,6 +1910,16 @@ public partial class MainWindow
                         BatteryPercent = status.BatteryPercent,
                         BatteryMillivolts = status.BatteryMillivolts,
                         ChipTempC = status.ChipTempC,
+                        PotOnly = status.PotOnly,
+                        TrackingSwitchPin = status.TrackingSwitchPin,
+                        TrackingSwitchMode = string.IsNullOrWhiteSpace(status.TrackingSwitchMode) ? "disabled" : status.TrackingSwitchMode!,
+                        ButtonSystemPin = status.ButtonSystemPin,
+                        ButtonAPin = status.ButtonAPin,
+                        ButtonBPin = status.ButtonBPin,
+                        BatteryChargePin = status.BatteryChargePin,
+                        HapticPin = status.HapticPin,
+                        ImuSdaList = status.ImuSdaList ?? "-1,-1,-1,-1,-1,-1",
+                        ImuSclList = status.ImuSclList ?? "-1,-1,-1,-1,-1,-1",
                         BatteryChargingKnown = status.BatteryChargingKnown,
                         BatteryCharging = status.BatteryCharging,
                         TrackingEnabled = hasRecentRuntime ? runtimeTracking : status.TrackingEnabled ?? true,
@@ -1984,6 +2003,16 @@ public partial class MainWindow
                     BatteryPercent = cachedStatus?.BatteryPercent ?? -1,
                     BatteryMillivolts = cachedStatus?.BatteryMillivolts ?? -1,
                         ChipTempC = cachedStatus?.ChipTempC ?? int.MinValue,
+                        PotOnly = cachedStatus?.PotOnly,
+                        TrackingSwitchPin = cachedStatus?.TrackingSwitchPin ?? -1,
+                        TrackingSwitchMode = string.IsNullOrWhiteSpace(cachedStatus?.TrackingSwitchMode) ? "disabled" : cachedStatus!.TrackingSwitchMode!,
+                        ButtonSystemPin = cachedStatus?.ButtonSystemPin ?? -1,
+                        ButtonAPin = cachedStatus?.ButtonAPin ?? -1,
+                        ButtonBPin = cachedStatus?.ButtonBPin ?? -1,
+                        BatteryChargePin = cachedStatus?.BatteryChargePin ?? -1,
+                        HapticPin = cachedStatus?.HapticPin ?? -1,
+                        ImuSdaList = cachedStatus?.ImuSdaList ?? "-1,-1,-1,-1,-1,-1",
+                        ImuSclList = cachedStatus?.ImuSclList ?? "-1,-1,-1,-1,-1,-1",
                     BatteryChargingKnown = cachedStatus?.BatteryChargingKnown ?? false,
                     BatteryCharging = cachedStatus?.BatteryCharging ?? false,
                     TrackingEnabled = hasRecentRuntime ? runtimeTracking : cachedStatus?.TrackingEnabled ?? true,
@@ -2036,6 +2065,16 @@ public partial class MainWindow
                     BatteryPercent = heartbeat.Status.BatteryPercent,
                     BatteryMillivolts = heartbeat.Status.BatteryMillivolts,
                         ChipTempC = heartbeat.Status.ChipTempC,
+                        PotOnly = heartbeat.Status.PotOnly,
+                        TrackingSwitchPin = heartbeat.Status.TrackingSwitchPin,
+                        TrackingSwitchMode = string.IsNullOrWhiteSpace(heartbeat.Status.TrackingSwitchMode) ? "disabled" : heartbeat.Status.TrackingSwitchMode!,
+                        ButtonSystemPin = heartbeat.Status.ButtonSystemPin,
+                        ButtonAPin = heartbeat.Status.ButtonAPin,
+                        ButtonBPin = heartbeat.Status.ButtonBPin,
+                        BatteryChargePin = heartbeat.Status.BatteryChargePin,
+                        HapticPin = heartbeat.Status.HapticPin,
+                        ImuSdaList = heartbeat.Status.ImuSdaList ?? "-1,-1,-1,-1,-1,-1",
+                        ImuSclList = heartbeat.Status.ImuSclList ?? "-1,-1,-1,-1,-1,-1",
                     BatteryChargingKnown = heartbeat.Status.BatteryChargingKnown,
                     BatteryCharging = heartbeat.Status.BatteryCharging,
                     TrackingEnabled = hasRecentRuntime ? runtimeTracking : heartbeat.Status.TrackingEnabled ?? true,
@@ -2145,6 +2184,17 @@ public partial class MainWindow
             BatteryPercent = device.BatteryPercent,
             BatteryMillivolts = device.BatteryMillivolts,
             ChipTempC = device.ChipTempC,
+        PotOnly = device.PotOnly,
+        TrackingSwitchPin = device.TrackingSwitchPin,
+        TrackingSwitchMode = device.TrackingSwitchMode,
+        ButtonSystemPin = device.ButtonSystemPin,
+        ButtonAPin = device.ButtonAPin,
+        ButtonBPin = device.ButtonBPin,
+        BatteryAdcPin = device.BatteryAdcPin,
+        BatteryChargePin = device.BatteryChargePin,
+        HapticPin = device.HapticPin,
+        ImuSdaList = device.ImuSdaList,
+        ImuSclList = device.ImuSclList,
             BatteryChargingKnown = device.BatteryChargingKnown,
             BatteryCharging = device.BatteryCharging,
             BatterySummary = BuildBatterySummary(device.BatteryAvailable, device.BatteryPercent, device.BatteryChargingKnown, device.BatteryCharging),
@@ -2224,6 +2274,17 @@ public partial class MainWindow
         target.BatteryPercent = snapshot.BatteryPercent;
         target.BatteryMillivolts = snapshot.BatteryMillivolts;
         target.ChipTempC = snapshot.ChipTempC;
+        target.PotOnly = snapshot.PotOnly;
+        target.TrackingSwitchPin = snapshot.TrackingSwitchPin;
+        target.TrackingSwitchMode = snapshot.TrackingSwitchMode;
+        target.ButtonSystemPin = snapshot.ButtonSystemPin;
+        target.ButtonAPin = snapshot.ButtonAPin;
+        target.ButtonBPin = snapshot.ButtonBPin;
+        target.BatteryAdcPin = snapshot.BatteryAdcPin;
+        target.BatteryChargePin = snapshot.BatteryChargePin;
+        target.HapticPin = snapshot.HapticPin;
+        target.ImuSdaList = snapshot.ImuSdaList;
+        target.ImuSclList = snapshot.ImuSclList;
         target.BatteryChargingKnown = snapshot.BatteryChargingKnown;
         target.BatteryCharging = snapshot.BatteryCharging;
         target.BatterySummary = snapshot.BatterySummary;
@@ -4112,6 +4173,12 @@ public partial class MainWindow
             StatusPageView.UpdateStatus(BuildDiagnosticsDashboardState(leftDevice, rightDevice));
         }
 
+        if (allowVisiblePageUpdates && LogPageView.Visibility == Visibility.Visible)
+        {
+            var diagnostics = BuildDiagnosticsDashboardState(leftDevice, rightDevice);
+            LogPageView.UpdateLogs(diagnostics.FriendlyLog, diagnostics.RawLog);
+        }
+
         if (allowVisiblePageUpdates && SettingsPageView.Visibility == Visibility.Visible)
         {
             SettingsPageView.UpdateSettings(BuildSettingsDashboardState());
@@ -4853,6 +4920,22 @@ public partial class MainWindow
         _vm.SelectedFirmwarePackage = match;
     }
 
+    /// <summary>
+    /// 待刷写板子的固件形态是否与所选包一致（POT↔POT、IMU↔IMU）。
+    /// 一致时不再用包内默认预设覆盖设备现有 GPIO，改为沿用设备当前接线。
+    /// </summary>
+    private bool DeviceMatchesPackageType(FirmwarePackageVm package)
+    {
+        var devicePotOnly = _vm.SelectedDevice?.PotOnly;
+        if (devicePotOnly is null)
+        {
+            return false;   // 设备没上报 pot_only（旧固件）→ 按"不确定"处理，仍用包默认
+        }
+
+        var packageIsImu = IsImuFirmwarePackage(package);
+        return devicePotOnly.Value != packageIsImu;
+    }
+
     private void ApplyPackageSelectionDefaults(bool forcePackageDefaults = false, bool forceReportRate = false)
     {
         var selected = ResolveSelectedFirmwarePackage();
@@ -4879,7 +4962,9 @@ public partial class MainWindow
             try
             {
                 var manifest = FirmwareCatalogService.LoadManifestOrThrow(selected.ManifestPath);
-                if (shouldApplyPackageDefaults && manifest.DefaultProfile is not null)
+                // 同型固件（POT→POT / IMU→IMU）：保留设备当前 GPIO，不用包内默认覆盖
+                var keepDevicePins = DeviceMatchesPackageType(selected);
+                if (shouldApplyPackageDefaults && manifest.DefaultProfile is not null && !keepDevicePins)
                 {
                     _vm.FirmwareThumbPin = manifest.DefaultProfile.ThumbPin;
                     _vm.FirmwareIndexPin = manifest.DefaultProfile.IndexPin;
@@ -7221,6 +7306,11 @@ public partial class MainWindow
         _serialStatusSeenByPort[port] = seenAtUtc;
     }
 
+    /// <summary>
+    /// 判断串口探测失败是否值得写进日志。
+    /// 只按异常类型/HResult 判断，不匹配消息文本：.NET 的异常消息会随系统语言本地化，
+    /// 中文系统上超时是「信号灯超时时间已到」，按英文关键字过滤会漏掉。
+    /// </summary>
     private static bool ShouldLogSerialFailure(string port, Exception ex)
     {
         if (string.Equals(port, "COM1", StringComparison.OrdinalIgnoreCase))
@@ -7228,6 +7318,22 @@ public partial class MainWindow
             return false;
         }
 
+        // ERROR_SEM_TIMEOUT(121) / ERROR_TIMEOUT(1460)：设备没插、或端口被占用时最常见的
+        // 打开超时，属于正常的“这个口不是我们的设备”，不需要刷日志。
+        const int ErrorSemTimeout = 121;
+        const int ErrorTimeout = 1460;
+        var code = ex.HResult & 0xFFFF;
+        if (code is ErrorSemTimeout or ErrorTimeout)
+        {
+            return false;
+        }
+
+        if (ex is TimeoutException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        // 兜底：仍有部分消息没有稳定错误码，保留原有英文匹配但只作为补充。
         var message = ex.Message;
         return !message.Contains("timed out", StringComparison.OrdinalIgnoreCase)
             && !message.Contains("Access to the path", StringComparison.OrdinalIgnoreCase)
