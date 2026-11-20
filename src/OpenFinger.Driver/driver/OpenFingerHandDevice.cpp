@@ -11,6 +11,11 @@
 #include <thread>
 #include <windows.h>
 #include <shellapi.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
 
 namespace openfinger
 {
@@ -472,14 +477,69 @@ void OpenFingerHandDevice::DebugRequest(const char* request, char* response_buff
     }
 }
 
+
+namespace
+{
+    // 把驱动真正应用到骨架上的弯曲值发回 GUI（预览页的 VRC 模式用它）。
+    // 只是调试可视化用的单向回传，出错就静默放弃，绝不影响驱动本体。
+    void PublishCurlsToPreview(const std::array<float, kFingerCount>& bends)
+    {
+        static SOCKET socket_handle = INVALID_SOCKET;
+        static sockaddr_in target {};
+        static bool init_failed = false;
+
+        if (init_failed)
+        {
+            return;
+        }
+
+        if (socket_handle == INVALID_SOCKET)
+        {
+            socket_handle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (socket_handle == INVALID_SOCKET)
+            {
+                init_failed = true;
+                return;
+            }
+
+            target.sin_family = AF_INET;
+            target.sin_port = htons(39005);
+            target.sin_addr.s_addr = inet_addr("127.0.0.1");
+        }
+
+        char buffer[128];
+        const int length = std::snprintf(
+            buffer,
+            sizeof(buffer),
+            "OFSKEL,%llu,%.4f,%.4f,%.4f,%.4f,%.4f",
+            static_cast<unsigned long long>(GetTickCount64()),
+            bends[0], bends[1], bends[2], bends[3], bends[4]);
+
+        if (length > 0)
+        {
+            sendto(
+                socket_handle,
+                buffer,
+                static_cast<int>(length),
+                0,
+                reinterpret_cast<const sockaddr*>(&target),
+                sizeof(target));
+        }
+    }
+}
+
 vr::DriverPose_t OpenFingerHandDevice::GetPose()
 {
     vr::DriverPose_t pose {};
     ControllerPoseOffset pose_offset;
 
-    // 手柄模式（claim_hand_role=false）：主动上报"未连接"，
-    // 让 SteamVR 断开这台设备、显示"未检测到控制器"；
-    // 配置会被热重载（约 500ms），切回手套模式后立即恢复。
+    // 手柄模式（claim_hand_role=false）：主动上报"未连接"，让 SteamVR 断开这台设备，
+    // 状态窗口里不再显示"已启用"。这是 0.3.5 / 0.4.0 的行为，也是唯一能让设备真正
+    // 从"已启用"里消失的方式（poseIsValid=false 只会显示待机，仍占着一个设备位）。
+    //
+    // 代价：SteamVR 会 Deactivate 本设备 → UpdateLoop 停止。所以配置热加载**不能**放在
+    // 设备的 UpdateLoop 里，已移到 OpenFingerServerProvider::RunFrame()（SteamVR 每帧调用，
+    // 不受设备 Deactivate 影响），切回手套时仍然能立即恢复。
     if (!config_.steamvr.claim_hand_role)
     {
         pose.result = vr::TrackingResult_Uninitialized;
@@ -1098,7 +1158,9 @@ void OpenFingerHandDevice::SubmitCurrentState()
         return;
     }
 
-    ReloadSteamVrConfigIfChanged();
+    // 配置热加载不在这里做：由 OpenFingerServerProvider::RunFrame() 统一读取并调用
+    // ApplySteamVrConfig()。因为手柄模式下本设备会被 Deactivate，UpdateLoop 停止，
+    // 放在这里会导致切回手套时读不到新配置。
 
     // 每 2 秒重申一次手部角色选择优先级。
     // PICO 手柄比我们晚激活，SteamVR 在它激活时会重新分配左右手角色；
@@ -1139,11 +1201,20 @@ void OpenFingerHandDevice::SubmitCurrentState()
     // 否则装了 OpenFinger 之后真手柄会被顶掉、在 SteamVR 里无法使用。
     UpdateControllerRolePriority(use_frame && hand_state.present && !hand_state.stale);
 
+    // 手柄模式：不上报手指/骨骼输入，角色交给真实控制器。
+    if (!config_.steamvr.claim_hand_role)
+    {
+        return;
+    }
+
     std::array<float, kFingerCount> bends {};
     for (std::size_t index = 0; index < kFingerCount; ++index)
     {
         bends[index] = static_cast<float>(hand_state.fingers[index].bend_smoothed);
     }
+
+    // 调试回传：驱动实际弯曲值 → GUI 预览页（VRC 模式）
+    PublishCurlsToPreview(bends);
 
     std::array<float, kFingerCount> effective_splays {};
     for (std::size_t index = 0; index < kFingerCount; ++index)
@@ -1501,51 +1572,26 @@ bool OpenFingerHandDevice::DetermineControllerRoleClaim(bool gloves_streaming)
     return last_streaming != 0 && (now - last_streaming) < kControllerRoleReleaseDelayMs;
 }
 
-void OpenFingerHandDevice::ReloadSteamVrConfigIfChanged()
+void OpenFingerHandDevice::ApplySteamVrConfig(const SteamVrConfig& steamvr_config)
 {
-    const std::uint64_t now = GetTickCount64();
-    if (last_config_check_ms_ != 0 && (now - last_config_check_ms_) < kSteamVrConfigCheckIntervalMs)
-    {
-        return;
-    }
-    last_config_check_ms_ = now;
+    const bool claim_hand_role = config_.steamvr.claim_hand_role;
+    const bool yield_without_gloves = config_.steamvr.yield_controller_role_without_gloves;
 
-    ConfigStore store;
-    std::error_code ec;
-    const auto write_time = std::filesystem::last_write_time(store.path(), ec);
-    if (ec)
-    {
-        return;
-    }
-    if (write_time == last_config_write_time_)
+    // 整段覆盖：之前只比较几个字段，mirror_thumb_to_index 这类改了不生效。
+    config_.steamvr = steamvr_config;
+
+    if (claim_hand_role == config_.steamvr.claim_hand_role
+        && yield_without_gloves == config_.steamvr.yield_controller_role_without_gloves)
     {
         return;
     }
 
-    std::string error;
-    if (!store.LoadOrCreate(&error))
-    {
-        DriverLog("OpenFinger steamvr config reload failed: %s", error.c_str());
-        return;
-    }
-
-    last_config_write_time_ = write_time;
-    if (store.config().steamvr.claim_hand_role == config_.steamvr.claim_hand_role
-        && store.config().steamvr.yield_controller_role_without_gloves == config_.steamvr.yield_controller_role_without_gloves
-        && store.config().steamvr.wrist_rot_x_deg == config_.steamvr.wrist_rot_x_deg
-        && store.config().steamvr.wrist_rot_y_deg == config_.steamvr.wrist_rot_y_deg
-        && store.config().steamvr.wrist_rot_z_deg == config_.steamvr.wrist_rot_z_deg)
-    {
-        return;
-    }
-
-    config_.steamvr = store.config().steamvr;
     // 让下一次 UpdateControllerRolePriority 重新计算并写入手部角色选择优先级。
     controller_role_state_known_ = false;
     // 模式切换后重新打一次骨骼，方便对照"手套 / 手柄"两种状态。
     skeleton_dump_pending_ = true;
     DriverLog(
-        "OpenFinger %s hand role mode -> %s (claim_hand_role=%d, yield_without_gloves=%d, live reload)",
+        "OpenFinger %s hand role mode -> %s (claim_hand_role=%d, yield_without_gloves=%d, provider reload)",
         ToString(side_).data(),
         config_.steamvr.claim_hand_role ? "gloves" : "controller",
         config_.steamvr.claim_hand_role ? 1 : 0,

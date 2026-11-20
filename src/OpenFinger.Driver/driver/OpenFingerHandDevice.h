@@ -37,6 +37,14 @@ public:
     const std::string& serial_number() const;
     HandSide side() const;
 
+    // 配置热加载由 OpenFingerServerProvider::RunFrame() 驱动：它每帧都会被 SteamVR 调用，
+    // 即使本设备因手柄模式被 Deactivate 也不会中断，所以模式切换在两种状态下都能生效。
+    void ApplySteamVrConfig(const SteamVrConfig& steamvr_config);
+
+    /// 设备当前是否处于已激活状态（被 SteamVR Deactivate 后为 false）。
+    /// provider 用它判断要不要重新 TrackedDeviceAdded。
+    bool is_active() const { return active_.load(std::memory_order_relaxed); }
+
 private:
     enum InputHandleId
     {
@@ -104,9 +112,6 @@ private:
     void ResetSubmittedInputCache();
     void UpdateControllerRolePriority(bool gloves_streaming);
     bool DetermineControllerRoleClaim(bool gloves_streaming);
-    // 配置文件热加载：GUI 切换"手柄/手套"模式后无需重启 SteamVR，
-    // 驱动在 1.5 秒内发现 openfinger_config.json 变化并重新评估手部角色优先级。
-    void ReloadSteamVrConfigIfChanged();
 
     // 一次性把关键骨骼的位姿打进驱动日志（用于对照左右手 / 手套与手柄模式）。
     void DumpSkeletonOnce(HandSide side, const vr::VRBoneTransform_t* bones);
@@ -142,8 +147,6 @@ private:
     // 最近一次真的收到手套数据的时间（GetTickCount64 毫秒）。用于给"让位"加迟滞。
     std::atomic<std::uint64_t> last_gloves_streaming_ms_ { 0 };
     std::chrono::steady_clock::time_point last_settings_poll_ {};
-    std::uint64_t last_config_check_ms_ = 0;
-    std::filesystem::file_time_type last_config_write_time_ {};
     bool controller_forwarding_enabled_ = true;
     vr::EVRSettingsError last_settings_error_ = vr::VRSettingsError_None;
     std::atomic<std::uint64_t> last_runtime_present_ms_ { 0 };
