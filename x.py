@@ -27,6 +27,15 @@ FIRMWARE_TARGETS: dict[str, tuple[Path, str]] = {
     "esp32c3": (ROOT / "src" / "firmware" / "esp32c3", "esp32-c3-dev-module"),
     "esp32s3": (ROOT / "src" / "firmware" / "esp32s3", "esp32-s3-devkitc-1"),
 }
+# 固件包目录 → PlatformIO 环境。构建时从包里的 manifest.json 读版本号并注入
+# OPENFINGER_FIRMWARE_VERSION，避免 ini 里硬编码的版本和包名再次对不上。
+FIRMWARE_PACKAGES_DIR = GUI_DIR / "FirmwarePackages"
+FIRMWARE_PACKAGE_ENVS: dict[str, tuple[Path, str]] = {
+    "esp32s3-supermini-pot-0.3.5": (ROOT / "src" / "firmware" / "esp32s3", "esp32-s3-devkitc-1"),
+    "esp32s3-supermini-imu-0.1.3": (ROOT / "src" / "firmware" / "esp32s3", "esp32s3-imu"),
+    "esp32c3-supermini-pot-0.3.5": (ROOT / "src" / "firmware" / "esp32c3", "esp32-c3-dev-module"),
+    "esp32c3-supermini-imu-0.1.3": (ROOT / "src" / "firmware" / "esp32c3", "esp32c3-imu"),
+}
 PACKAGE_NATIVE_TOOLS = (
     "openfinger_service.exe",
     "openfinger_controller_bridge.exe",
@@ -134,9 +143,9 @@ def q(args: list[str]) -> str:
     return " ".join(f'"{item}"' if " " in item else item for item in args)
 
 
-def run_process(args: list[str], cwd: Path | None = None) -> None:
+def run_process(args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
     print(f"[x.py] {q(args)}")
-    subprocess.run(args, cwd=str(cwd or ROOT), check=True)
+    subprocess.run(args, cwd=str(cwd or ROOT), check=True, env=env)
 
 
 def remove_tree(path: Path) -> None:
@@ -231,6 +240,65 @@ def build_firmware_targets(board: str, flash: bool = False, port: str | None = N
         run_process(cmd)
 
 
+def read_package_manifest(package_dir: Path) -> dict | None:
+    manifest = package_dir / "manifest.json"
+    if not manifest.exists():
+        return None
+    try:
+        return json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def build_firmware_packages(only: str | None = None) -> None:
+    """按包里的 manifest.json 重新构建并回填固件包。
+
+    版本号只有一个来源：包目录里的 manifest.json。构建时把它作为
+    OPENFINGER_FIRMWARE_VERSION 传给 PlatformIO，产出的固件自报版本就一定
+    等于包名，不会出现「包叫 0.3.5、刷完显示 0.4.0」的情况。
+    """
+    for package_name, (project_dir, env) in FIRMWARE_PACKAGE_ENVS.items():
+        if only and only != package_name:
+            continue
+
+        package_dir = FIRMWARE_PACKAGES_DIR / package_name
+        manifest = read_package_manifest(package_dir)
+        if manifest is None:
+            print(f"[x.py] skip {package_name}: manifest.json missing or invalid")
+            continue
+
+        version = str(manifest.get("version", "")).strip()
+        if not version:
+            print(f"[x.py] skip {package_name}: manifest has no version")
+            continue
+
+        print(f"[x.py] firmware {package_name}: version={version} env={env}")
+        # PlatformIO 没有直接追加 build flag 的命令行参数，用环境变量注入。
+        # PLATFORMIO_BUILD_FLAGS 会被追加到该环境已有的 build_flags 之后，
+        # 同名宏以后出现的为准，所以能覆盖 ini 里的旧值。
+        env_vars = dict(os.environ)
+        existing = env_vars.get("PLATFORMIO_BUILD_FLAGS", "").strip()
+        injected = f'-DOPENFINGER_FIRMWARE_VERSION=\\"{version}\\"'
+        env_vars["PLATFORMIO_BUILD_FLAGS"] = f"{existing} {injected}".strip()
+        run_process(
+            ["pio", "run", "-d", str(project_dir), "-e", env],
+            env=env_vars,
+        )
+
+        build_dir = project_dir / ".pio" / "build" / env
+        for filename, key in (
+            ("bootloader.bin", "bootloader"),
+            ("partitions.bin", "partitions"),
+            ("firmware.bin", "firmware"),
+        ):
+            source = build_dir / filename
+            if not source.exists():
+                raise FileNotFoundError(f"missing build output: {source}")
+            target = package_dir / str(manifest.get(key, {}).get("file", filename))
+            shutil.copy2(source, target)
+            print(f"[x.py]   {filename} -> {target.relative_to(ROOT)}")
+
+
 def gui_output_dir(config: str) -> Path:
     preferred = GUI_DIR / "bin" / config / "net10.0-windows10.0.26100.0"
     fallback = GUI_DIR / "bin" / config / "net10.0-windows"
@@ -282,6 +350,10 @@ def command_gui(args: argparse.Namespace) -> None:
 
 def command_firmware(args: argparse.Namespace) -> None:
     generate_version_files()
+    if getattr(args, "packages", False):
+        # 按内置包的 manifest 逐个构建并回填，版本号从 manifest 注入
+        build_firmware_packages(getattr(args, "package", None))
+        return
     build_firmware_targets(args.board, flash=args.flash, port=args.port)
 
 
@@ -689,6 +761,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--board", default="esp32c3", choices=["esp32c3", "esp32s3", "all"], help="firmware board target")
     parser.add_argument("--flash", action="store_true", help="upload firmware after build")
     parser.add_argument("--port", help="serial port for firmware flashing, for example COM5")
+    parser.add_argument("--packages", action="store_true", help="rebuild bundled firmware packages from their manifest.json (version is injected from the manifest)")
+    parser.add_argument("--package", help="only rebuild one bundled firmware package, e.g. esp32s3-supermini-pot-0.3.5")
     parser.add_argument("--runtime", default="win-x64", help=".NET runtime identifier used by package/publish, for example win-x64")
     parser.add_argument("--distribution", default="portable", choices=["portable", "installer", "all"], help="distribution format to build")
     parser.add_argument("--runtime-mode", default="dotnet", choices=["dotnet", "self-contained", "all"], help="build framework-dependent, self-contained, or both variants")

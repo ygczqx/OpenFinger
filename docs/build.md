@@ -106,6 +106,23 @@ python x.py firmware --board all
 python x.py firmware --board esp32c3 --flash --port COM5
 ```
 
+重建内置固件包：
+
+```powershell
+# 全部四个包（S3/C3 × POT/IMU）
+python x.py firmware --packages
+
+# 只重建其中一个
+python x.py firmware --packages --package esp32s3-supermini-pot-0.3.5
+```
+
+`--packages` 会从 `src/OpenFinger.Control/FirmwarePackages/<包>/manifest.json`
+读取 `version`，作为 `OPENFINGER_FIRMWARE_VERSION` 注入构建，然后把三个 bin 回填到包目录。
+版本号只有一个来源就是 manifest，`platformio.ini` 里不再硬编码，
+所以不会出现「包名 0.3.5、刷完设备自报 0.4.0」的情况。
+
+单独用 `pio run` 构建时不会注入版本，固件会回落到 `openfinger_version.h` 的产品版本。
+
 板子名称由 `x.py` 维护。当前目标：
 
 | 参数 | PlatformIO 环境 |
