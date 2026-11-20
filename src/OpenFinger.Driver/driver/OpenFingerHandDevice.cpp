@@ -1202,8 +1202,16 @@ void OpenFingerHandDevice::SubmitCurrentState()
     UpdateControllerRolePriority(use_frame && hand_state.present && !hand_state.stale);
 
     // 手柄模式：不上报手指/骨骼输入，角色交给真实控制器。
+    //
+    // 但姿态必须继续推送：GetPose() 在手柄模式下返回 deviceIsConnected=false，
+    // SteamVR 只有收到这次推送才会把设备从"已启用"里摘掉。如果这里直接 return，
+    // 姿态永远不会上报，SteamVR 会一直沿用最后一次的有效姿态，设备就一直显示已启用。
     if (!config_.steamvr.claim_hand_role)
     {
+        vr::VRServerDriverHost()->TrackedDevicePoseUpdated(
+            device_index_,
+            GetPose(),
+            sizeof(vr::DriverPose_t));
         return;
     }
 

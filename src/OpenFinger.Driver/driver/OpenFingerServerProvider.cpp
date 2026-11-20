@@ -98,6 +98,13 @@ void OpenFingerServerProvider::RunFrame()
         right_added_ = false;
     }
 
+    // 手柄模式下不要注册设备：GetPose() 会报未连接，SteamVR 立刻又把它摘掉，
+    // 这里再注册就会变成"注册 → 摘掉 → 注册"的死循环。
+    if (!config_store_.config().steamvr.claim_hand_role)
+    {
+        return;
+    }
+
     if (left_added_ && right_added_)
     {
         return;
