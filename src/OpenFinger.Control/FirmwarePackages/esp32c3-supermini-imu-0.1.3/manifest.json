@@ -1,0 +1,39 @@
+{
+  "id": "ofc-esp32c3-imu-0.1.3",
+  "display_name": "ESP32-C3 SuperMini IMU固件0.1.3",
+  "target": "esp32c3",
+  "version": "0.1.3-imu",
+  "report_rate_hz": 30,
+  "boot_hint": "IMU 固件：默认不启用 IMU，需要用 OFADC_CFG imu_sda=..&imu_scl=.. 指定 SDA/SCL 后才会开始读取 BMI160。引脚与手指/摇杆/马达/按键冲突时会被拒绝。第一次刷写可能需要手动进入下载模式：按住 BOOT，轻按一次 RESET，再松开 BOOT。",
+  "default_profile": {
+    "name": "官方推荐预设",
+    "thumb_pin": 1,
+    "index_pin": 2,
+    "middle_pin": 3,
+    "ring_pin": 4,
+    "pinky_pin": 5,
+    "tracking_switch_pin": -1,
+    "tracking_switch_mode": "disabled",
+    "joystick_vrx_pin": -1,
+    "joystick_vry_pin": -1,
+    "joystick_sw_pin": -1,
+    "button_system_pin": -1,
+    "button_a_pin": -1,
+    "button_b_pin": -1,
+    "imu_sda": -1,
+    "imu_scl": -1,
+    "imu_hz": 50
+  },
+  "bootloader": {
+    "file": "bootloader.bin",
+    "offset": "0x0000"
+  },
+  "partitions": {
+    "file": "partitions.bin",
+    "offset": "0x8000"
+  },
+  "firmware": {
+    "file": "firmware.bin",
+    "offset": "0x10000"
+  }
+}
