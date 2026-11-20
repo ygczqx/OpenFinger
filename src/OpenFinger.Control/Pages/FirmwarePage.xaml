@@ -62,7 +62,7 @@
                         <ComboBox Grid.Column="1"
                                   x:Name="PackageComboBox"
                                   Style="{StaticResource SelectInputStyle}"
-                                  ItemsSource="{Binding FirmwarePackages}"
+                                  ItemsSource="{Binding VisibleFirmwarePackages}"
                                   DisplayMemberPath="Summary"
                                   SelectedItem="{Binding SelectedFirmwarePackage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                   SelectionChanged="OnFirmwarePackageChanged" />

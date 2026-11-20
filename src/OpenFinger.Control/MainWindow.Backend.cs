@@ -212,6 +212,8 @@ public partial class MainWindow
     private bool _suppressSelectedDeviceEvents;
     private bool _suppressFirmwareReportRateEvents;
     private bool _suspendFirmwareSelectionSync;
+    /// <summary>防止 RebuildVisibleFirmwarePackages 因回写 FirmwareTarget 而重入。</summary>
+    private bool _rebuildingVisiblePackages;
     private bool _firmwarePortsInitialized;
     private int _runtimeUiDirty;
     private DateTime _statusLinePinnedUntilUtc = DateTime.MinValue;
@@ -353,6 +355,8 @@ public partial class MainWindow
         {
             _firmwareReportRateUserOverride = false;
             RefreshFirmwareTargetOptions(normalizeSelection: true);
+            // 先按新板型筛选可选包，再应用默认值，避免把旧板型的包默认值套进来
+            RebuildVisibleFirmwarePackages();
             ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
             RefreshUiFromState();
             return;
@@ -1198,6 +1202,7 @@ public partial class MainWindow
 
             SelectRecommendedFirmwarePackage();
             ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
+            RebuildVisibleFirmwarePackages();
         }
         catch (Exception ex)
         {
@@ -4893,8 +4898,74 @@ public partial class MainWindow
         return _vm.FirmwarePackages.FirstOrDefault();
     }
 
-    private void SelectRecommendedFirmwarePackage()
+    /// <summary>
+    /// 按当前目标板型重建固件包下拉：S3 只显示 S3 包，C3 只显示 C3 包。
+    /// “从外部选择固件…”始终保留。若当前选中的包不属于新板型，自动改选该板型的 POT 包。
+    /// </summary>
+    private void RebuildVisibleFirmwarePackages()
     {
+        // ApplyPackageSelectionDefaults 会回写 _vm.FirmwareTarget，从而再次触发
+        // PropertyChanged → 再次进入本函数。没有这个保护会筛两遍，
+        // 第二遍按刚被改成的板型筛选，把另一类包又加回来（表现为列表里出现全部包）。
+        if (_rebuildingVisiblePackages)
+        {
+            return;
+        }
+
+        _rebuildingVisiblePackages = true;
+        try
+        {
+            RebuildVisibleFirmwarePackagesCore();
+        }
+        finally
+        {
+            _rebuildingVisiblePackages = false;
+        }
+    }
+
+    private void RebuildVisibleFirmwarePackagesCore()
+    {
+        var target = FirmwareTargetCatalog.NormalizeTarget(_vm.FirmwareTarget);
+        var selected = _vm.SelectedFirmwarePackage;
+
+        _vm.VisibleFirmwarePackages.Clear();
+        foreach (var package in _vm.FirmwarePackages)
+        {
+            // 外部选择项与板型无关，始终保留
+            if (string.Equals(package.Id, ExternalPackageSentinelId, StringComparison.OrdinalIgnoreCase))
+            {
+                _vm.VisibleFirmwarePackages.Add(package);
+                continue;
+            }
+
+            if (string.Equals(FirmwareTargetCatalog.NormalizeTarget(package.Target), target, StringComparison.OrdinalIgnoreCase))
+            {
+                _vm.VisibleFirmwarePackages.Add(package);
+            }
+        }
+
+        // 原选中项不在新列表里（比如从 C3 切到 S3），改选该板型的 POT 包
+        if (selected is not null
+            && _vm.VisibleFirmwarePackages.Any(item => string.Equals(item.Id, selected.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var replacement = _vm.VisibleFirmwarePackages.FirstOrDefault(item =>
+                              string.Equals(item.Id, ExternalPackageSentinelId, StringComparison.OrdinalIgnoreCase) is false
+                              && item.Id.Contains("-pot-", StringComparison.OrdinalIgnoreCase))
+                          ?? _vm.VisibleFirmwarePackages.FirstOrDefault(item =>
+                              string.Equals(item.Id, ExternalPackageSentinelId, StringComparison.OrdinalIgnoreCase) is false);
+        if (replacement is not null)
+        {
+            _vm.SelectedFirmwarePackage = replacement;
+            _config.Firmware.LastPackageId = replacement.Id;
+            _config.Firmware.Target = FirmwareTargetCatalog.NormalizeTarget(replacement.Target);
+            _configStore.Save(_config);
+        }
+    }
+
+    private void SelectRecommendedFirmwarePackage()    {
         if (_vm.FirmwarePackages.Count == 0)
         {
             _vm.SelectedFirmwarePackage = null;
@@ -4956,6 +5027,9 @@ public partial class MainWindow
             || (forceReportRate && !_firmwareReportRateUserOverride);
 
         _config.Firmware.LastPackageId = selected.Id;
+        // 目标板型也要落盘：只写 LastPackageId 的话，重启后 Target 还是旧值，
+        // 选 C3 包时板型会跳回 S3。
+        _config.Firmware.Target = normalizedTarget;
         _vm.FirmwareTarget = normalizedTarget;
         if (!_vm.ProMode)
         {

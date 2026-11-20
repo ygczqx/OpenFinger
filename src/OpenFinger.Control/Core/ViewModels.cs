@@ -95,6 +95,11 @@ public sealed class MainVm : ObservableObject
     public ObservableCollection<FirmwareModeOption> FirmwareTrackingSwitchModes { get; } = new();
     public ObservableCollection<FirmwarePortOption> FirmwarePorts { get; } = new();
     public ObservableCollection<FirmwarePackageVm> FirmwarePackages { get; } = new();
+    /// <summary>
+    /// 固件包下拉实际绑定的集合：只放与当前目标板型一致的包（外加“从外部选择”）。
+    /// FirmwarePackages 保留全部包，切换板型时从这里筛选重建。
+    /// </summary>
+    public ObservableCollection<FirmwarePackageVm> VisibleFirmwarePackages { get; } = new();
 
     public DeviceVm? SelectedDevice { get => _selectedDevice; set => SetProperty(ref _selectedDevice, value); }
     public FirmwarePackageVm? SelectedFirmwarePackage { get => _selectedFirmwarePackage; set => SetProperty(ref _selectedFirmwarePackage, value); }
@@ -220,6 +225,21 @@ public sealed class DeviceVm : ObservableObject
     public bool UsbConnected { get => _usbConnected; set => SetProperty(ref _usbConnected, value); }
     public bool WifiConnected { get => _wifiConnected; set => SetProperty(ref _wifiConnected, value); }
     public bool WifiActive { get => _wifiActive; set => SetProperty(ref _wifiActive, value); }
+
+    /// <summary>设备当前固件形态：true = POT（电位器），false = IMU，null = 未知。</summary>
+    public bool? PotOnly { get => _potOnly; set => SetProperty(ref _potOnly, value); }
+
+    private bool? _potOnly;
+    public int TrackingSwitchPin { get; set; } = -1;
+    public string TrackingSwitchMode { get; set; } = "disabled";
+    public int ButtonSystemPin { get; set; } = -1;
+    public int ButtonAPin { get; set; } = -1;
+    public int ButtonBPin { get; set; } = -1;
+    public int BatteryAdcPin { get; set; } = -1;
+    public int BatteryChargePin { get; set; } = -1;
+    public int HapticPin { get; set; } = -1;
+    public string ImuSdaList { get; set; } = "-1,-1,-1,-1,-1,-1";
+    public string ImuSclList { get; set; } = "-1,-1,-1,-1,-1,-1";
 
     /// <summary>最近有没有从 USB 串口收到实时数据帧。</summary>
     public bool UsbActive { get => _usbActive; set => SetProperty(ref _usbActive, value); }
