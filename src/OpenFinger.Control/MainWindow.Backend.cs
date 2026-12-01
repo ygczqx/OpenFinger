@@ -193,6 +193,11 @@ public partial class MainWindow
     private readonly int[] _imuCurlBaselineSamples = new int[5];
     private readonly double[] _imuSplayBaseline = new double[5];
     private readonly bool[] _imuSplayBaselineReady = new bool[5];
+    // 自适应量程：每根手指实际能达到的最大弯曲角（度）。
+    // 校准里的 FistDeg 只能当种子，测量误差大时会明显偏小或偏大，
+    // 所以运行时按实测峰值的缓慢衰减来自适应，保证 0→1 能走满整个行程。
+    private readonly double[] _imuCurlRangeDeg = new double[5];
+    private readonly DateTime[] _imuCurlRangeUtc = new DateTime[5];
     // 静止检测：手指不动时快速把基线拉回，抑制无磁力计的 yaw 漂移
     private readonly double[] _imuStillSeconds = new double[5];
     private readonly System.Windows.Media.Media3D.Quaternion[] _imuLastQuat = new System.Windows.Media.Media3D.Quaternion[5];
@@ -266,6 +271,12 @@ public partial class MainWindow
         foreach (var option in FirmwareTargetCatalog.ReportRateOptions)
         {
             _vm.FirmwareReportRateOptions.Add(option);
+        }
+
+        // IMU 固件的采样频率只有两档（固件里 imu_hz 只按 50 / 100 处理）
+        foreach (var hz in new[] { 50, 100 })
+        {
+            _vm.FirmwareImuHzOptions.Add(new FirmwareModeOption { Value = hz.ToString(), Label = $"{hz} Hz" });
         }
 
         foreach (var option in Esp32C3PinCatalog.TrackingSwitchModes)
@@ -348,6 +359,17 @@ public partial class MainWindow
 
             ApplySelectedDeviceState();
             RefreshUiFromState();
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainVm.FirmwarePort))
+        {
+            // 用户在下拉底部选了「手动选择 / 自动选择」：切换模式并重建列表，不把它当成真实串口
+            if (string.Equals(_vm.FirmwarePort, PortModeSwitchValue, StringComparison.Ordinal))
+            {
+                ToggleFirmwarePortShowAll();
+            }
+
             return;
         }
 
@@ -1010,95 +1032,78 @@ public partial class MainWindow
             return;
         }
 
-        // IMU 固件用专用对话框（只含 IMU 配置），POT / 其它固件用原来的准备刷写对话框。
-        // 现在页面只有一个"开始刷写"按钮，所以按当前选中的固件包判断，而不是按强制 id。
+        // 方案 C：引脚配置已在页面上（「引脚配置」卡片），点开始刷写直接读页面，不再弹对话框。
         if (IsImuFirmwarePackage(package))
         {
-            // 内置 IMU 包自带推荐接线（manifest 的 default_profile.imu_sda/imu_scl）：
-            // 本地还没配过（6 个槽位全是 -1）时按包里的默认值预填 slot0（手背）。
+            // 内置 IMU 包自带推荐接线；本地还没配过时按包里的默认值预填 slot0（手背）
             SeedImuPinsFromPackage(package);
 
-            var imuDialog = new ImuSetupDialog(_vm, package.Summary) { Owner = this };
-            if (imuDialog.ShowDialog() != true)
-            {
-                SetPinnedStatusLine("已取消刷写。", 3);
-                return;
-            }
+            var imuPanel = FirmwarePageView.ImuPins;
+            _vm.FirmwareImuSdaList = imuPanel.ImuSdaList;
+            _vm.FirmwareImuSclList = imuPanel.ImuSclList;
+            _vm.FirmwareImuMap = imuPanel.ImuMap;
+            _vm.FirmwareImuMapList = imuPanel.ImuMapList;
 
-            _vm.FirmwareImuSdaList = imuDialog.ImuSdaList;
-            _vm.FirmwareImuSclList = imuDialog.ImuSclList;
-            _vm.FirmwareImuHz = imuDialog.ImuHz;
-            _vm.FirmwareImuMap = imuDialog.ImuMap;
-
-            // 立即落盘，下次打开对话框还在（否则每次默认"不使用"）
+            // 立即落盘，下次打开还在
             _config.Firmware.ImuSdaList = _vm.FirmwareImuSdaList;
             _config.Firmware.ImuSclList = _vm.FirmwareImuSclList;
             _config.Firmware.ImuHz = _vm.FirmwareImuHz;
             _config.Firmware.ImuMap = _vm.FirmwareImuMap;
+            _config.Firmware.ImuMapList = _vm.FirmwareImuMapList;
             _configStore.Save(_config);
 
             RefreshUiFromState();
-            if (imuDialog.ConfigOnlyRequested)
-            {
-                await ApplyImuConfigOnlyAsync();
-                return;
-            }
-
+            // 注意：FlashSelectedFirmwarePackageAsync 内部已经下发过 IMU 配置
+            // （它的 IsImuFirmwarePackage 分支会调 ApplyImuConfigAfterFlashAsync），
+            // 这里不能再调一次，否则日志里会看到两遍"IMU 配置已下发"、设备也会被重复配置。
             await FlashSelectedFirmwarePackageAsync(package);
-            await ApplyImuConfigAfterFlashAsync();
             return;
         }
 
         var selectedTarget = _vm.FirmwareTarget;
         var selectedPackage = _vm.SelectedFirmwarePackage;
-        bool? result;
-        FirmwareSetupDialog? setupDialog = null;
         _suspendFirmwareSelectionSync = true;
         try
         {
-            // 同型固件（仅版本不同）：把待刷写板子当前的 GPIO 方案复制到刷写页面
+            // 同型固件（仅版本不同）：把待刷写板子当前的 GPIO 方案复制到页面
             var reuseDevicePins = DeviceMatchesPackageType(package);
             if (reuseDevicePins)
             {
                 var device = _vm.SelectedDevice!;
                 AppendFriendlyFirmwareLine(
                     $"检测到同型固件（{device.FirmwareVersion} → {package.Version}），已沿用设备当前 GPIO 配置。");
+                FirmwarePageView.PotPins.Initialize(_vm, device);
             }
 
-            var dialog = new FirmwareSetupDialog(_vm, package.Summary, package.BootHint, reuseDevicePins ? _vm.SelectedDevice : null)
+            var potPanel = FirmwarePageView.PotPins;
+            if (potPanel.HasBlockingError)
             {
-                Owner = this
-            };
-            setupDialog = dialog;
-
-            result = dialog.ShowDialog();
-
-            if (result != true)
-            {
-                SetPinnedStatusLine("已取消刷写。", 3);
+                SetPinnedStatusLine(string.IsNullOrWhiteSpace(potPanel.ValidationMessage)
+                    ? "引脚配置有误，请检查后再刷写。"
+                    : potPanel.ValidationMessage, 5);
                 return;
             }
 
             _vm.FirmwareTarget = selectedTarget;
             _vm.SelectedFirmwarePackage = selectedPackage ?? package;
-            _vm.FirmwareThumbPin = dialog.ThumbPin;
-            _vm.FirmwareIndexPin = dialog.IndexPin;
-            _vm.FirmwareMiddlePin = dialog.MiddlePin;
-            _vm.FirmwareRingPin = dialog.RingPin;
-            _vm.FirmwarePinkyPin = dialog.PinkyPin;
-            _vm.FirmwareTrackingSwitchPin = dialog.TrackingSwitchPin;
-            _vm.FirmwareTrackingSwitchMode = dialog.TrackingSwitchMode;
-            _vm.FirmwareJoystickVrxPin = dialog.JoystickVrxPin;
-            _vm.FirmwareJoystickVryPin = dialog.JoystickVryPin;
-            _vm.FirmwareJoystickSwPin = dialog.JoystickSwPin;
-            _vm.FirmwareBatteryAdcPin = dialog.BatteryAdcPin;
-            _vm.FirmwareBatteryChargePin = dialog.BatteryChargePin;
-            _vm.FirmwareButtonSystemPin = dialog.ButtonSystemPin;
-            _vm.FirmwareButtonAPin = dialog.ButtonAPin;
-            _vm.FirmwareButtonBPin = dialog.ButtonBPin;
-        _vm.FirmwareHapticPin = dialog.HapticPin;
-        _vm.FirmwareHapticDuty = dialog.HapticDuty;
-        _vm.FirmwareHapticPulseMs = dialog.HapticPulseMs;
+            _vm.FirmwareThumbPin = potPanel.ThumbPin;
+            _vm.FirmwareIndexPin = potPanel.IndexPin;
+            _vm.FirmwareMiddlePin = potPanel.MiddlePin;
+            _vm.FirmwareRingPin = potPanel.RingPin;
+            _vm.FirmwarePinkyPin = potPanel.PinkyPin;
+            _vm.FirmwareTrackingSwitchPin = potPanel.TrackingSwitchPin;
+            _vm.FirmwareTrackingSwitchMode = potPanel.TrackingSwitchMode;
+            _vm.FirmwareJoystickVrxPin = potPanel.JoystickVrxPin;
+            _vm.FirmwareJoystickVryPin = potPanel.JoystickVryPin;
+            _vm.FirmwareJoystickSwPin = potPanel.JoystickSwPin;
+            _vm.FirmwareBatteryAdcPin = potPanel.BatteryAdcPin;
+            _vm.FirmwareBatteryChargePin = potPanel.BatteryChargePin;
+            _vm.FirmwareButtonSystemPin = potPanel.ButtonSystemPin;
+            _vm.FirmwareButtonAPin = potPanel.ButtonAPin;
+            _vm.FirmwareButtonBPin = potPanel.ButtonBPin;
+            _vm.FirmwareHapticPin = potPanel.HapticPin;
+            _vm.FirmwareHapticDuty = potPanel.HapticDuty;
+            _vm.FirmwareHapticPulseMs = potPanel.HapticPulseMs;
             RefreshFirmwareTargetOptions(normalizeSelection: false);
         }
         finally
@@ -1107,12 +1112,6 @@ public partial class MainWindow
         }
 
         RefreshUiFromState();
-        if (setupDialog?.ConfigOnlyRequested == true)
-        {
-            await ApplyRuntimeConfigOnlyAsync();
-            return;
-        }
-
         await FlashSelectedFirmwarePackageAsync(package);
     }
 
@@ -1128,7 +1127,6 @@ public partial class MainWindow
         }
 
         ResetFirmwareLogs();
-        AppendFriendlyFirmwareLine("仅修改配置：不写入固件，只下发引脚定义。");
         SetFirmwareBusy(true, "正在写入设备运行配置...");
         try
         {
@@ -1161,7 +1159,6 @@ public partial class MainWindow
     private async Task ApplyImuConfigOnlyAsync()
     {
         ResetFirmwareLogs();
-        AppendFriendlyFirmwareLine("仅修改配置：不写入固件，只下发 IMU 引脚定义。");
         await ApplyImuConfigAfterFlashAsync();
         SetPinnedStatusLine("IMU 配置已写入（未刷写固件）。", 6);
         RefreshUiFromState();
@@ -1226,6 +1223,285 @@ public partial class MainWindow
         _firmwareReportRateUserOverride = false;
         ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
         RefreshUiFromState();
+    }
+
+    /// <summary>
+    /// 引脚卡片上的「POT引脚配置 / IMU引脚配置」按钮：切换模式时同步把目标固件也切过去。
+    /// 只切目标板型 + 选一个同类型的包，不动用户在模式内的具体选择。
+    /// </summary>
+    private void OnPinConfigModeRequested(object? sender, bool isImu)
+    {
+        var current = ResolveSelectedFirmwarePackage();
+        if (current is not null && IsImuFirmwarePackage(current) == isImu)
+        {
+            return;   // 已经是这个模式，不用动
+        }
+
+        // 优先找"同板型 + 同模式"的包；找不到就退而求其次，只要模式一致
+        var currentTarget = current is null ? _vm.FirmwareTarget : FirmwareTargetCatalog.NormalizeTarget(current.Target);
+        var candidate = _vm.FirmwarePackages.FirstOrDefault(p =>
+                            IsImuFirmwarePackage(p) == isImu
+                            && string.Equals(
+                                FirmwareTargetCatalog.NormalizeTarget(p.Target),
+                                currentTarget,
+                                StringComparison.OrdinalIgnoreCase))
+                        ?? _vm.FirmwarePackages.FirstOrDefault(p => IsImuFirmwarePackage(p) == isImu);
+
+        if (candidate is null)
+        {
+            SetPinnedStatusLine(
+                isImu ? "没有可用的 IMU 固件包，请先刷新固件包列表。" : "没有可用的 POT 固件包，请先刷新固件包列表。",
+                4);
+            return;
+        }
+
+        _vm.SelectedFirmwarePackage = candidate;
+        ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
+
+        // 立刻刷新按钮高亮和面板内容（不等下一次 RefreshUiFromState）
+        _firmwarePinPanelsInitialized = false;
+        SyncFirmwarePinConfigPanels();
+        RefreshUiFromState();
+    }
+
+    private bool _firmwarePinPanelsInitialized;
+    private bool _firmwarePinPanelsImuMode;
+
+    /// <summary>引脚卡片上的「固件写入」：等同原来的「开始刷写」。</summary>
+    private async void OnPanelFlashFirmwareRequested(object? sender, EventArgs e)
+    {
+        await StartFirmwareFlowAsync();
+    }
+
+    /// <summary>引脚卡片上的「验证设备」：重新读取板子固件信息。</summary>
+    private async void OnPanelReverifyRequested(object? sender, EventArgs e)
+    {
+        await ReverifySelectedFirmwareAsync();
+    }
+
+    /// <summary>引脚卡片上的「清空日志」。</summary>
+    private void OnPanelClearLogRequested(object? sender, EventArgs e)
+    {
+        ClearAllLogs();
+    }
+
+    /// <summary>引脚卡片上的「引脚配置写入」：只把引脚配置下发给设备，不写固件。</summary>
+    private async void OnPanelWritePinConfigRequested(object? sender, EventArgs e)
+    {
+        var package = ResolveSelectedFirmwarePackage();
+        if (package is null)
+        {
+            SetPinnedStatusLine("请先选择一个可用的固件包。", 4);
+            return;
+        }
+
+        var port = ResolvePinConfigReadPort();
+        if (string.IsNullOrWhiteSpace(port))
+        {
+            SetPinnedStatusLine("请先在刷写设置里选择一个串口。", 4);
+            return;
+        }
+
+        if (IsImuFirmwarePackage(package))
+        {
+            var imuPanel = FirmwarePageView.ImuPins;
+            _vm.FirmwareImuSdaList = imuPanel.ImuSdaList;
+            _vm.FirmwareImuSclList = imuPanel.ImuSclList;
+            _vm.FirmwareImuMap = imuPanel.ImuMap;
+            _vm.FirmwareImuMapList = imuPanel.ImuMapList;
+
+            _config.Firmware.ImuSdaList = _vm.FirmwareImuSdaList;
+            _config.Firmware.ImuSclList = _vm.FirmwareImuSclList;
+            _config.Firmware.ImuHz = _vm.FirmwareImuHz;
+            _config.Firmware.ImuMap = _vm.FirmwareImuMap;
+            _config.Firmware.ImuMapList = _vm.FirmwareImuMapList;
+            _configStore.Save(_config);
+
+            await ApplyImuConfigOnlyAsync();
+            return;
+        }
+
+        var potPanel = FirmwarePageView.PotPins;
+        if (potPanel.HasBlockingError)
+        {
+            SetPinnedStatusLine(string.IsNullOrWhiteSpace(potPanel.ValidationMessage)
+                ? "引脚配置有误，请检查后再写入。"
+                : potPanel.ValidationMessage, 5);
+            return;
+        }
+
+        _vm.FirmwareThumbPin = potPanel.ThumbPin;
+        _vm.FirmwareIndexPin = potPanel.IndexPin;
+        _vm.FirmwareMiddlePin = potPanel.MiddlePin;
+        _vm.FirmwareRingPin = potPanel.RingPin;
+        _vm.FirmwarePinkyPin = potPanel.PinkyPin;
+        _vm.FirmwareTrackingSwitchPin = potPanel.TrackingSwitchPin;
+        _vm.FirmwareTrackingSwitchMode = potPanel.TrackingSwitchMode;
+        _vm.FirmwareJoystickVrxPin = potPanel.JoystickVrxPin;
+        _vm.FirmwareJoystickVryPin = potPanel.JoystickVryPin;
+        _vm.FirmwareJoystickSwPin = potPanel.JoystickSwPin;
+        _vm.FirmwareBatteryAdcPin = potPanel.BatteryAdcPin;
+        _vm.FirmwareBatteryChargePin = potPanel.BatteryChargePin;
+        _vm.FirmwareButtonSystemPin = potPanel.ButtonSystemPin;
+        _vm.FirmwareButtonAPin = potPanel.ButtonAPin;
+        _vm.FirmwareButtonBPin = potPanel.ButtonBPin;
+        _vm.FirmwareHapticPin = potPanel.HapticPin;
+        _vm.FirmwareHapticDuty = potPanel.HapticDuty;
+        _vm.FirmwareHapticPulseMs = potPanel.HapticPulseMs;
+
+        await ApplyRuntimeConfigOnlyAsync();
+    }
+
+    /// <summary>
+    /// 「读取配置」：从串口读一次 OFSTATUS，把板子当前的引脚配置填回引脚卡片。
+    /// 优先用固件页选中的刷写串口，其次用设备页选中的设备串口。
+    /// </summary>
+    private async void OnReadPinConfigRequested(object? sender, EventArgs e)
+    {
+        var port = ResolvePinConfigReadPort();
+        if (string.IsNullOrWhiteSpace(port))
+        {
+            SetPinnedStatusLine("读取配置失败：请先在刷写设置里选择一个串口。", 5);
+            return;
+        }
+
+        var wasBusy = _firmwareBusy;
+        if (!wasBusy)
+        {
+            SetFirmwareBusy(true, "正在读取设备引脚配置...");
+        }
+
+        PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));   // 让出串口
+        try
+        {
+            var status = await OpenFingerWire.QuerySerialStatusAsync(port);
+            CacheSerialStatus(port, status, DateTime.UtcNow);
+            if (_vm.SelectedDevice is not null
+                && string.Equals(_vm.SelectedDevice.SerialPort, port, StringComparison.OrdinalIgnoreCase))
+            {
+                UpdateKnownDeviceFromStatus(_vm.SelectedDevice, status);
+            }
+
+            var isImu = IsImuFirmwarePackage(ResolveSelectedFirmwarePackage());
+            if (isImu)
+            {
+                FirmwarePageView.ImuPins.Initialize(
+                    status.ImuSdaList,
+                    status.ImuSclList,
+                    status.ImuMapList,
+                    "x,y,z");
+
+                // 回报率也一并读回来：IMU 固件用的是 imu_hz（50/100），
+                // 不要再去动 FirmwareReportRateHz —— 那是 POT 的 report_hz，
+                // 改动它会把 POT 的回报率一起带偏。
+                if (status.ImuHz > 0)
+                {
+                    _vm.FirmwareImuHz = status.ImuHz;
+                    _config.Firmware.ImuHz = status.ImuHz;
+                }
+
+                _vm.FirmwareImuSdaList = FirmwarePageView.ImuPins.ImuSdaList;
+                _vm.FirmwareImuSclList = FirmwarePageView.ImuPins.ImuSclList;
+                _vm.FirmwareImuMapList = FirmwarePageView.ImuPins.ImuMapList;
+                _vm.FirmwareImuMap = FirmwarePageView.ImuPins.ImuMap;
+                SetPinnedStatusLine(
+                    $"已读取 {port}：SDA=[{_vm.FirmwareImuSdaList}] SCL=[{_vm.FirmwareImuSclList}] "
+                    + $"{status.ImuHz}Hz", 5);
+            }
+            else
+            {
+                ApplyDashboardToPotPanel(status);
+                SetPinnedStatusLine($"已读取 {port}：手指引脚 {status.ThumbPin}/{status.IndexPin}/"
+                    + $"{status.MiddlePin}/{status.RingPin}/{status.PinkyPin}", 5);
+            }
+
+            RefreshUiFromState();
+        }
+        catch (Exception ex)
+        {
+            SetPinnedStatusLine($"读取配置失败：{ex.Message}", 5);
+            AppendFriendlyFirmwareLine($"读取配置失败（{port}）：{ex.Message}");
+        }
+        finally
+        {
+            if (!wasBusy)
+            {
+                SetFirmwareBusy(false, null);
+            }
+        }
+    }
+
+    /// <summary>把 OFSTATUS 里的引脚字段灌进 POT 面板的各个下拉框。</summary>
+    private void ApplyDashboardToPotPanel(SerialStatusDto status)
+    {
+        _vm.FirmwareThumbPin = status.ThumbPin;
+        _vm.FirmwareIndexPin = status.IndexPin;
+        _vm.FirmwareMiddlePin = status.MiddlePin;
+        _vm.FirmwareRingPin = status.RingPin;
+        _vm.FirmwarePinkyPin = status.PinkyPin;
+        _vm.FirmwareTrackingSwitchPin = status.TrackingSwitchPin;
+        _vm.FirmwareJoystickVrxPin = status.JoystickVrxPin;
+        _vm.FirmwareJoystickVryPin = status.JoystickVryPin;
+        _vm.FirmwareJoystickSwPin = status.JoystickSwPin;
+        _vm.FirmwareBatteryAdcPin = status.BatteryAdcPin;
+        _vm.FirmwareBatteryChargePin = status.BatteryChargePin;
+        _vm.FirmwareHapticPin = status.HapticPin;
+        _vm.FirmwareButtonSystemPin = status.ButtonSystemPin;
+        _vm.FirmwareButtonAPin = status.ButtonAPin;
+        _vm.FirmwareButtonBPin = status.ButtonBPin;
+
+        // POT 固件的回报率走 report_hz
+        if (status.ReportHz > 0)
+        {
+            SetFirmwareReportRateSilently(status.ReportHz, markUserOverride: false);
+        }
+
+        // 用读到的值重建面板；不传 device，让 Initialize 走 VM 分支
+        FirmwarePageView.PotPins.Initialize(_vm);
+    }
+
+    /// <summary>读配置时用哪个串口：优先刷写页选的，其次设备页选的。</summary>
+    private string? ResolvePinConfigReadPort()
+    {
+        if (!string.IsNullOrWhiteSpace(_vm.FirmwarePort))
+        {
+            return _vm.FirmwarePort;
+        }
+
+        return _vm.SelectedDevice?.SerialPort;
+    }
+
+    /// <summary>
+    /// 引脚配置卡片：按当前选中的固件包切换 IMU / POT 两种面板，
+    /// 并在第一次进入页面时把配置灌进去（之后保持用户编辑的内容）。
+    /// </summary>
+    private void SyncFirmwarePinConfigPanels()
+    {
+        var package = ResolveSelectedFirmwarePackage();
+        var isImu = package is not null && IsImuFirmwarePackage(package);
+        FirmwarePageView.UpdatePinConfigMode(isImu);
+
+        // 只有"第一次"或"模式真的变了"才重建控件内容，避免每帧刷新覆盖用户正在改的值
+        if (_firmwarePinPanelsInitialized && _firmwarePinPanelsImuMode == isImu)
+        {
+            return;
+        }
+
+        _firmwarePinPanelsInitialized = true;
+        _firmwarePinPanelsImuMode = isImu;
+
+        if (isImu)
+        {
+            FirmwarePageView.ImuPins.Initialize(
+                _vm.FirmwareImuSdaList,
+                _vm.FirmwareImuSclList,
+                _vm.FirmwareImuMapList,
+                string.IsNullOrWhiteSpace(_vm.FirmwareImuMap) ? "x,y,z" : _vm.FirmwareImuMap);
+        }
+        else
+        {
+            FirmwarePageView.PotPins.Initialize(_vm);
+        }
     }
 
     /// <summary>"从外部选择固件…"这一项的内部 Id。</summary>
@@ -2252,7 +2528,13 @@ public partial class MainWindow
         target.SerialPort = snapshot.SerialPort;
         target.Mac = snapshot.Mac;
         target.StaIp = snapshot.StaIp;
-        target.Role = NormalizeRoleForUi(snapshot.Role, target.Role);
+        // 只有角色真的变了才赋值：每 3 秒一次的刷新会把同一个值反复写回控件，
+        // ComboBox 会因此补发 SelectionChanged，导致"角色被重新提交"的假动作。
+        var nextRole = NormalizeRoleForUi(snapshot.Role, target.Role);
+        if (!string.Equals(target.Role, nextRole, StringComparison.OrdinalIgnoreCase))
+        {
+            target.Role = nextRole;
+        }
         target.Status = snapshot.Status;
         target.Detail = snapshot.Detail;
         target.WifiStatus = snapshot.WifiStatus;
@@ -2434,21 +2716,23 @@ public partial class MainWindow
         var previousPort = _vm.FirmwarePort;
         var preferredPort = _vm.SelectedDevice?.SerialPort;
 
-        if (FirmwarePortInventoryMatches(availablePorts))
+        var matched = FirmwarePortInventoryMatches(availablePorts);
+        if (matched && !_firmwarePortAutoEmpty)
         {
             RefreshFirmwarePortAgeLabels();
             return;
         }
 
-        _vm.FirmwarePorts.Clear();
-        foreach (var port in availablePorts)
+        if (matched)
         {
-            _vm.FirmwarePorts.Add(new FirmwarePortOption
-            {
-                Value = port,
-                Label = BuildFirmwarePortLabel(port, nowUtc)
-            });
+            // 列表没变，但「自动模式下为空」的提示状态可能要更新
+            RebuildFirmwarePortList(availablePorts, nowUtc);
+            NotifyFirmwarePortAvailability();
+            return;
         }
+
+        RebuildFirmwarePortList(availablePorts, nowUtc);
+        NotifyFirmwarePortAvailability();
 
         if (ContainsFirmwarePort(previousPort))
         {
@@ -2468,16 +2752,147 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// 切换「只显示 ESP」/「显示全部串口」，并立刻重建下拉。
+    /// 切换后原来选中的串口如果不在新列表里，会被清空（避免选中的口看不见）。
+    /// </summary>
+    /// <summary>串口下拉底部的模式切换项被点击（未改变选中值，切换后下拉自然收起）。</summary>
+    private void OnPortModeSwitchRequested(object? sender, EventArgs e)
+    {
+        ToggleFirmwarePortShowAll();
+    }
+
+    private void ToggleFirmwarePortShowAll()
+    {
+        var previousPort = _vm.FirmwarePort;
+        _vm.FirmwarePortShowAll = !_vm.FirmwarePortShowAll;
+
+        // 只重建列表本身。这里刻意不做 UI 全量刷新：
+        // 刷新会带动串口探测和设备轮询，打断正在展开的下拉。
+        RebuildFirmwarePortList(_cachedAvailablePorts, DateTime.UtcNow);
+
+        // 原来选中的口如果在新列表里没有了，才清空选择
+        if (!ContainsFirmwarePort(previousPort) && !string.IsNullOrWhiteSpace(previousPort))
+        {
+            _vm.FirmwarePort = string.Empty;
+        }
+
+        // 状态栏直接赋值：SetPinnedStatusLine 内部会 RefreshUiFromState()
+        _vm.StatusLine = _vm.FirmwarePortShowAll
+            ? "已切换为显示全部串口。"
+            : "已切换为自动显示ESP相关串口。";
+        _statusLinePinnedUntilUtc = DateTime.UtcNow.AddSeconds(4);
+    }
+
+    /// <summary>下拉底部「手动选择 / 自动选择」切换项的哨兵值，永远不会被当成真实串口。</summary>
+    internal const string PortModeSwitchValue = "__port_mode_switch__";
+
+    /// <summary>
+    /// 切换行常驻同一个对象：下拉展开期间只改它的文案，不重建容器，
+    /// 否则弹层里的这一行会被销毁重建，看起来就是"闪一下"。
+    /// </summary>
+    private readonly FirmwarePortOption _portModeSwitchOption = new()
+    {
+        Value = PortModeSwitchValue,
+        IsModeSwitch = true
+    };
+
+    /// <summary>
+    /// 重建刷写串口下拉：自动选择模式下只列 ESP 相关串口（按 USB VID 白名单判断），
+    /// 手动选择模式下列出全部；末尾始终追加一项用于切换模式。
+    /// </summary>
+    private void RebuildFirmwarePortList(IReadOnlyList<string> availablePorts, DateTime nowUtc)
+    {
+        var showAll = _vm.FirmwarePortShowAll;
+
+        // 查询 VID 前先刷新一次（内部有 5 秒缓存，重复调用代价很小）
+        Core.SerialPortIdentity.RefreshIfStale();
+
+        var visible = availablePorts
+            .Where(port => showAll || Core.SerialPortIdentity.IsEspPort(port))
+            .ToList();
+
+        _portModeSwitchOption.Label = showAll ? "自动显示ESP相关串口" : "显示全部串口";
+
+        // 原地增量同步：下拉可能正展开着，Clear() 会让弹层里的项全部重建。
+        // 先删掉不再可见的项（保留切换行），再补齐新项。
+        for (var index = _vm.FirmwarePorts.Count - 1; index >= 0; index--)
+        {
+            var option = _vm.FirmwarePorts[index];
+            if (ReferenceEquals(option, _portModeSwitchOption))
+            {
+                continue;
+            }
+
+            if (!visible.Contains(option.Value, StringComparer.OrdinalIgnoreCase))
+            {
+                _vm.FirmwarePorts.RemoveAt(index);
+            }
+        }
+
+        for (var index = 0; index < visible.Count; index++)
+        {
+            var port = visible[index];
+            var existing = _vm.FirmwarePorts.FirstOrDefault(item =>
+                !item.IsModeSwitch && string.Equals(item.Value, port, StringComparison.OrdinalIgnoreCase));
+
+            if (existing is not null)
+            {
+                existing.Label = BuildFirmwarePortLabel(port, nowUtc);
+                continue;
+            }
+
+            _vm.FirmwarePorts.Insert(index, new FirmwarePortOption
+            {
+                Value = port,
+                Label = BuildFirmwarePortLabel(port, nowUtc)
+            });
+        }
+
+        // 切换行始终在最后
+        if (_vm.FirmwarePorts.Contains(_portModeSwitchOption))
+        {
+            _vm.FirmwarePorts.Remove(_portModeSwitchOption);
+        }
+
+        _vm.FirmwarePorts.Add(_portModeSwitchOption);
+
+        // 自动模式下如果一个 ESP 口都没有，把提示写清楚，避免用户以为串口列表坏了
+        _firmwarePortAutoEmpty = !showAll && visible.Count == 0 && availablePorts.Count > 0;
+    }
+
+    /// <summary>自动模式下列表为空时，在状态栏提示用户去下拉底部切「手动选择」。</summary>
+    private void NotifyFirmwarePortAvailability()
+    {
+        if (!_firmwarePortAutoEmpty)
+        {
+            return;
+        }
+
+        SetPinnedStatusLine("未检测到ESP相关串口：请点下拉列表底部的「显示全部串口」。", 6);
+    }
+
+    /// <summary>自动模式下没检测到任何 ESP 串口（界面上会给出提示）。</summary>
+    private bool _firmwarePortAutoEmpty;
+
+    /// <summary>把 VID 翻译成下拉标签的补充说明，例如 "COM5（Espressif）"。</summary>
+    private string BuildPortVendorSuffix(string port)
+    {
+        var vendor = Core.SerialPortIdentity.GetVendorLabel(port);
+        return string.IsNullOrWhiteSpace(vendor) ? string.Empty : $"（{vendor}）";
+    }
+
     private bool FirmwarePortInventoryMatches(IReadOnlyList<string> availablePorts)
     {
-        if (_vm.FirmwarePorts.Count != availablePorts.Count)
+        var realOptions = _vm.FirmwarePorts.Where(item => !item.IsModeSwitch).ToList();
+        if (realOptions.Count != availablePorts.Count)
         {
             return false;
         }
 
         for (var index = 0; index < availablePorts.Count; index++)
         {
-            if (!string.Equals(_vm.FirmwarePorts[index].Value, availablePorts[index], StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(realOptions[index].Value, availablePorts[index], StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
@@ -2496,6 +2911,11 @@ public partial class MainWindow
         var nowUtc = DateTime.UtcNow;
         foreach (var option in _vm.FirmwarePorts)
         {
+            if (option.IsModeSwitch)
+            {
+                continue;
+            }
+
             var nextLabel = BuildFirmwarePortLabel(option.Value, nowUtc);
             if (!string.Equals(option.Label, nextLabel, StringComparison.Ordinal))
             {
@@ -2506,22 +2926,26 @@ public partial class MainWindow
 
     private string BuildFirmwarePortLabel(string port, DateTime nowUtc)
     {
+        var vendor = BuildPortVendorSuffix(port);
+
         if (_firmwarePortArrivedUtc.TryGetValue(port, out var arrivedUtc))
         {
             var seconds = (int)Math.Floor((nowUtc - arrivedUtc).TotalSeconds);
             if (seconds <= 30)
             {
-                return $"{port}（{Math.Max(1, seconds)}秒前接入）";
+                return $"{port}{vendor}（{Math.Max(1, seconds)}秒前接入）";
             }
         }
 
-        return port;
+        return $"{port}{vendor}";
     }
 
     private bool ContainsFirmwarePort(string? port)
     {
         return !string.IsNullOrWhiteSpace(port)
-            && _vm.FirmwarePorts.Any(item => string.Equals(item.Value, port, StringComparison.OrdinalIgnoreCase));
+            && !string.Equals(port, PortModeSwitchValue, StringComparison.Ordinal)
+            && _vm.FirmwarePorts.Any(item =>
+                !item.IsModeSwitch && string.Equals(item.Value, port, StringComparison.OrdinalIgnoreCase));
     }
 
     private void LoadFirmwareSettingsIntoVm()
@@ -2545,6 +2969,9 @@ public partial class MainWindow
         _vm.FirmwareImuSclList = string.IsNullOrWhiteSpace(_config.Firmware.ImuSclList) ? "-1,-1,-1,-1,-1,-1" : _config.Firmware.ImuSclList;
         _vm.FirmwareImuHz = _config.Firmware.ImuHz is 50 or 100 or 200 ? _config.Firmware.ImuHz : 50;
         _vm.FirmwareImuMap = string.IsNullOrWhiteSpace(_config.Firmware.ImuMap) ? "x,y,z" : _config.Firmware.ImuMap;
+        _vm.FirmwareImuMapList = string.IsNullOrWhiteSpace(_config.Firmware.ImuMapList)
+            ? _vm.FirmwareImuMap
+            : _config.Firmware.ImuMapList;
         RefreshFirmwareTargetOptions(normalizeSelection: true);
     }
 
@@ -3082,6 +3509,14 @@ public partial class MainWindow
             var message = FormatFirmwareFailure("固件刷写", ex);
             SetPinnedStatusLine(message, 8);
             AppendFriendlyFirmwareLine(message);
+
+            // 只显示"固件包刷写失败"没法定位问题：把工具的实际输出（espflash 报错）也贴出来。
+            var diagnostic = ExtractFlashFailureDetail(_vm.FirmwareOutput);
+            if (!string.IsNullOrWhiteSpace(diagnostic))
+            {
+                AppendFriendlyFirmwareLine($"刷写工具输出：{diagnostic}");
+            }
+
             MaybeShowTrayNotification("OpenFinger 刷写失败", message, ClientNotificationKind.Flash, Forms.ToolTipIcon.Error);
         }
         finally
@@ -3191,7 +3626,11 @@ public partial class MainWindow
 
             q.Normalize();
 
-            var rel = MultiplyQuat(hand, ConjugateQuat(q));
+            // 手指相对手背的姿态，必须在「手背坐标系」里表达：
+            //   rel = conj(hand) ⊗ finger
+            // 之前写成 hand ⊗ conj(finger)，那是把绝对坐标系当基准，
+            // 结果手掌一转，rel 就跟着变 —— 表现为"手掌旋转后手指无法伸直"。
+            var rel = MultiplyQuat(ConjugateQuat(hand), q);
             var entry = GetFingerCalibration(index);
             UpdateImuStillness(index, q, nowUtc);
 
@@ -3255,22 +3694,117 @@ public partial class MainWindow
                 _imuCurlBaseline[index] += (curl - _imuCurlBaseline[index]) / _imuCurlBaselineSamples[index];
             }
 
-            // 做过三姿态校准（伸直/张开/握拳）就用校准结果，否则退回自动基线换算
-            if (TryGetCalibratedCurl(index, rel, out var calibratedCurl))
+            // 做过两姿态校准（伸直/握拳）就用校准结果，否则退回自动基线换算
+            if (TryGetCalibratedCurl(index, rel, out var calibratedCurl, out var angleDeg))
             {
-                _imuCurl[index] = calibratedCurl;
+                // 自适应量程：用实测峰值当分母，避免校准的 FistDeg 偏小导致一弯就满。
+                // 峰值缓慢衰减（每分钟 -1.5%），这样手指活动范围变了也能跟上。
+                AdaptiveCurlRange(index, angleDeg, nowUtc);
+                _imuCurl[index] = Math.Clamp(angleDeg / Math.Max(_imuCurlRangeDeg[index], 10.0), 0.0, 1.0);
+                LogImuDiag(index, $"adaptive curl={_imuCurl[index]:F3} angle={angleDeg:F1} range={_imuCurlRangeDeg[index]:F1}");
             }
             else
             {
                 // 没有校准数据时按"离静止基线的角度"算，正负都算弯曲（IMU 安装方向不定）
                 var curlCorrected = Math.Clamp(Math.Abs(curl - _imuCurlBaseline[index]), 0.0, 95.0);
                 _imuCurl[index] = curlCorrected / 95.0;
+                LogImuDiag(index, $"auto  curl={_imuCurl[index]:F3} raw={curl:F1} base={_imuCurlBaseline[index]:F1}");
             }
         }
 
         ApplyImuDeadzone();
         SmoothImuOutputs();
         // IMU 页的 3D 预览与输出摘要已移除，这里不再推送
+    }
+
+    private readonly DateTime[] _lastImuDiagUtc = new DateTime[5];
+
+    /// <summary>
+    /// IMU 侧诊断：按手指各自节流（每根手指每 2 秒一条），
+    /// 否则循环里 0 号手指总会先占掉节流窗口，其它手指永远打不出来。
+    /// </summary>
+    private void LogImuDiag(int finger, string message)
+    {
+        if (finger < 0 || finger >= _lastImuDiagUtc.Length)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if ((now - _lastImuDiagUtc[finger]).TotalSeconds < 2.0)
+        {
+            return;
+        }
+
+        _lastImuDiagUtc[finger] = now;
+        try
+        {
+            var path = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "OpenFinger",
+                "preview_debug.log");
+            System.IO.File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} IMU {message}{Environment.NewLine}");
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// 自适应弯曲量程：跟踪每根手指实测能达到的最大弯曲角，用它当分母把角度归一化到 0..1。
+    ///
+    /// 为什么需要：校准得到的 FistDeg 受采样影响极大（实测出现过 186°、222° 这种假值，
+    /// 也出现过一律兜底成 60° 的情况）。分母偏大 → curl 永远到不了 1（弯曲被压扁）；
+    /// 分母偏小 → 手指刚弯一点就饱和（"一下合拢"）。
+    ///
+    /// 策略：
+    ///   * 角度超过当前量程 → 立刻抬高（学习新的峰值）；
+    ///   * 只在"手指已经接近量程顶部"时才缓慢下调，避免把手伸直时的低角度当成峰值；
+    ///   * 量程夹在 20°~160°，防止误动作把量程带飞。
+    /// </summary>
+    private void AdaptiveCurlRange(int finger, double angleDeg, DateTime nowUtc)
+    {
+        if (finger < 0 || finger >= _imuCurlRangeDeg.Length)
+        {
+            return;
+        }
+
+        angleDeg = Math.Max(0.0, angleDeg);
+
+        if (_imuCurlRangeDeg[finger] <= 0)
+        {
+            // 首次给一个宽松的种子（120°）。若直接用当前角度当量程，
+            // 第一帧就会算成 curl=1，手指看起来"一下就合拢"。
+            _imuCurlRangeDeg[finger] = 120.0;
+            _imuCurlRangeUtc[finger] = nowUtc;
+            return;
+        }
+
+        var range = _imuCurlRangeDeg[finger];
+
+        // 抬高：这是主要的学习路径
+        if (angleDeg > range)
+        {
+            _imuCurlRangeDeg[finger] = Math.Min(angleDeg, 160.0);
+            _imuCurlRangeUtc[finger] = nowUtc;
+            return;
+        }
+
+        // 下调：只有当手指确实弯到了接近量程顶部时，才认为量程设大了，缓慢收敛。
+        // 手指伸直（角度很小）时不动它，否则会把平凡的低角度当成峰值。
+        if (angleDeg >= range * 0.92)
+        {
+            var elapsed = (nowUtc - _imuCurlRangeUtc[finger]).TotalSeconds;
+            if (elapsed > 0)
+            {
+                // 约 0.35/s 的指数收敛：120° → 50° 大约 2.5 秒
+                var factor = Math.Exp(-0.35 * Math.Min(elapsed, 1.0));
+                range *= factor;
+                _imuCurlRangeUtc[finger] = nowUtc;
+            }
+        }
+
+        _imuCurlRangeDeg[finger] = Math.Clamp(range, 20.0, 160.0);
     }
 
     /// <summary>接近伸直/并拢时数值会抖，加一个小死区。</summary>
@@ -3456,6 +3990,14 @@ public partial class MainWindow
 
         if (DateTime.UtcNow < _usbReaderResumeAfterUtc)
         {
+            return;
+        }
+
+        // 刷写/写配置全过程都要独占串口：这段时间任何 UI 刷新都不能把它抢回去，
+        // 否则 espflash 打开端口会失败（os error 3），表现为"第一次刷写总是失败"。
+        if (_firmwareBusy)
+        {
+            _usbRuntimeReader.Stop();
             return;
         }
 
@@ -3691,8 +4233,7 @@ public partial class MainWindow
     }
 
     private async Task<SerialStatusDto?> QuerySelectedDeviceStatusAsync()
-    {
-        if (_vm.SelectedDevice is null || string.IsNullOrWhiteSpace(_vm.SelectedDevice.SerialPort))
+    {        if (_vm.SelectedDevice is null || string.IsNullOrWhiteSpace(_vm.SelectedDevice.SerialPort))
         {
             return null;
         }
@@ -3862,9 +4403,14 @@ public partial class MainWindow
             return;
         }
 
+        // imu_map 传 6 颗各自的映射（"a|b|c|d|e|f"）；固件也接受单份 "x,y,z" 表示 6 颗统一。
+        var imuMapPayload = string.IsNullOrWhiteSpace(_vm.FirmwareImuMapList)
+            ? _vm.FirmwareImuMap
+            : _vm.FirmwareImuMapList;
+
         var command =
             $"OFADC_CFG imu_sda={_vm.FirmwareImuSdaList}&imu_scl={_vm.FirmwareImuSclList}" +
-            $"&imu_hz={_vm.FirmwareImuHz}&imu_map={_vm.FirmwareImuMap}";
+            $"&imu_hz={_vm.FirmwareImuHz}&imu_map={imuMapPayload}";
 
         try
         {
@@ -3873,7 +4419,7 @@ public partial class MainWindow
             await OpenFingerWire.SendSerialCommandAsync(port, command);
             AppendFriendlyFirmwareLine(
                 $"IMU 配置已下发：SDA=[{_vm.FirmwareImuSdaList}] SCL=[{_vm.FirmwareImuSclList}] " +
-                $"{_vm.FirmwareImuHz}Hz 映射={_vm.FirmwareImuMap}");
+                $"{_vm.FirmwareImuHz}Hz 映射=[{imuMapPayload}]");
         }
         catch (Exception ex)
         {
@@ -4162,6 +4708,9 @@ public partial class MainWindow
         {
             FirmwarePageView.UpdateDashboard(BuildFirmwareDashboardState());
         }
+
+        // 引脚配置卡片随目标固件切换：IMU 显示 6 颗 SDA/SCL/轴向，POT 显示手指/开关/外设。
+        SyncFirmwarePinConfigPanels();
 
         if (allowVisiblePageUpdates && CalibrationPageView.Visibility == Visibility.Visible)
         {
@@ -4828,7 +5377,7 @@ public partial class MainWindow
         _vm.FirmwareOutput = string.Empty;
     }
 
-    private void AppendFriendlyFirmwareLine(string message)
+    internal void AppendFriendlyFirmwareLine(string message)
     {
         if (string.IsNullOrWhiteSpace(message))
         {
@@ -5831,7 +6380,14 @@ public partial class MainWindow
         CalibrationPageView.UpdateButtonStates(
             GetPhysicalButtonFlags("left"),
             GetPhysicalButtonFlags("right"));
-        PreviewPageView?.UpdateHand(_vm.RightFingers);
+        // IMU 固件不发 OFADC，FingerRuntimeVm.Bend 恒为 0，预览必须直接吃 IMU 的 curl，
+        // 否则"IMU 模式下弯曲手指但模型不动"。splay（左右张开）同理，只有 IMU 才有。
+        var previewImuSide = ResolveImuHandSide();
+        var previewImuFresh = HasFreshImuPose()
+                              && string.Equals(previewImuSide, "right", StringComparison.OrdinalIgnoreCase);
+        var previewImuCurls = previewImuFresh ? (IReadOnlyList<double>)_imuCurl : null;
+        var previewImuSplays = previewImuFresh ? (IReadOnlyList<double>)_imuSplay : null;
+        PreviewPageView?.UpdateHand(_vm.RightFingers, previewImuCurls, previewImuSplays);
 
         // 在线/离线状态按"最近 3 秒有没有 UDP 数据"实时反映，不用等 3 秒一次的设备刷新
         SyncDeviceOnlineStateFromRuntime();
@@ -8400,6 +8956,44 @@ public partial class MainWindow
         SyncUdpMonitorMode();
         _lastProcessStatusRefreshUtc = DateTime.UtcNow;
         _lastPortInventoryRefreshUtc = DateTime.MinValue;
+    }
+
+    /// <summary>
+    /// 从刷写工具的原始输出里挑出真正有用的错误行（espflash 的 "Error:" / "×" 那几行），
+    /// 避免把整段几百行的重试日志都塞进过程记录。
+    /// </summary>
+    private static string ExtractFlashFailureDetail(string? rawOutput)
+    {
+        if (string.IsNullOrWhiteSpace(rawOutput))
+        {
+            return string.Empty;
+        }
+
+        var lines = rawOutput
+            .Split('\n')
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0)
+            .ToList();
+
+        var interesting = lines
+            .Where(line => line.StartsWith("Error", StringComparison.OrdinalIgnoreCase)
+                        || line.StartsWith("×", StringComparison.Ordinal)
+                        || line.Contains("os error", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("serial_not_found", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("Failed to connect", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("Access is denied", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.Ordinal)
+            .Take(4)
+            .ToList();
+
+        // 一条都没匹配到就退回最后一行，至少别显示空白
+        if (interesting.Count == 0)
+        {
+            interesting.Add(lines[^1]);
+        }
+
+        return string.Join(" | ", interesting);
     }
 
     private string FormatFirmwareFailure(string operationName, Exception ex)

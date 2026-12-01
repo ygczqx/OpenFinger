@@ -1,12 +1,108 @@
 using System;
+using System.Windows.Threading;
+using OpenFinger.Control.Controls;
+
 namespace OpenFinger.Control.Pages;
 
 public partial class FirmwarePage : UserControl
 {
+    /// <summary>用户点了 IMU 面板或 POT 面板的「读取配置」。</summary>
+    public event EventHandler? ReadPinConfigRequested;
+
+    /// <summary>「固件写入」：刷写固件（含配置下发）。</summary>
+    public event EventHandler? FlashFirmwareRequested;
+
+    /// <summary>「引脚配置写入」：只下发引脚配置，不写固件。</summary>
+    public event EventHandler? WritePinConfigRequested;
+
+    /// <summary>用户在引脚卡片上点了「POT引脚配置 / IMU引脚配置」按钮。</summary>
+    public event EventHandler<bool>? PinConfigModeRequested;
+
+    /// <summary>「验证设备」：重新读取板子固件信息。</summary>
+    public event EventHandler? ReverifyRequested;
+
+    /// <summary>「清空日志」：清空刷写过程记录。</summary>
+    public event EventHandler? ClearLogRequested;
+
+    /// <summary>当前引脚配置卡片显示的是 IMU 还是 POT。</summary>
+    public bool IsImuMode { get; private set; }
+
+    /// <summary>用户点了串口下拉底部的「显示全部串口 / 自动显示ESP相关串口」。</summary>
+    public event EventHandler? PortModeSwitchRequested;
+
     public FirmwarePage()
     {
         InitializeComponent();
+
+        ImuPinPanel.ReadConfigRequested += (_, _) => ReadPinConfigRequested?.Invoke(this, EventArgs.Empty);
+        PotPinPanel.ReadConfigRequested += (_, _) => ReadPinConfigRequested?.Invoke(this, EventArgs.Empty);
+
+        ImuPinPanel.FlashFirmwareRequested += (_, _) => FlashFirmwareRequested?.Invoke(this, EventArgs.Empty);
+        PotPinPanel.FlashFirmwareRequested += (_, _) => FlashFirmwareRequested?.Invoke(this, EventArgs.Empty);
+
+        ImuPinPanel.WritePinConfigRequested += (_, _) => WritePinConfigRequested?.Invoke(this, EventArgs.Empty);
+        PotPinPanel.WritePinConfigRequested += (_, _) => WritePinConfigRequested?.Invoke(this, EventArgs.Empty);
+
+        ImuPinPanel.ReverifyRequested += (_, _) => ReverifyRequested?.Invoke(this, EventArgs.Empty);
+        PotPinPanel.ReverifyRequested += (_, _) => ReverifyRequested?.Invoke(this, EventArgs.Empty);
+
+        ImuPinPanel.ClearLogRequested += (_, _) => ClearLogRequested?.Invoke(this, EventArgs.Empty);
+        PotPinPanel.ClearLogRequested += (_, _) => ClearLogRequested?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>
+    /// 切换行在"按下"阶段就把事件吃掉：ComboBoxItem 收不到这个事件，
+    /// 就不会选中自己、也不会关闭弹层 —— 这是下拉能"原地切换"的前提。
+    /// </summary>
+    private void OnPortModeSwitchMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    /// <summary>同样在"抬起"阶段吃掉，并触发模式切换；弹层保持展开。</summary>
+    private void OnPortModeSwitchMouseUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        PortModeSwitchRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnPotModeClick(object sender, RoutedEventArgs e) => PinConfigModeRequested?.Invoke(this, false);
+
+    private void OnImuModeClick(object sender, RoutedEventArgs e) => PinConfigModeRequested?.Invoke(this, true);
+
+    /// <summary>
+    /// 按目标固件切换引脚配置卡片：IMU 显示 6 颗的 SDA/SCL/轴向，POT 显示手指/开关/外设引脚。
+    /// isImu 由主窗口用 IsImuFirmwarePackage 判断后传进来。
+    /// </summary>
+    public void UpdatePinConfigMode(bool isImu)
+    {
+        IsImuMode = isImu;
+
+        ImuPinPanel.Visibility = isImu ? Visibility.Visible : Visibility.Collapsed;
+        PotPinPanel.Visibility = isImu ? Visibility.Collapsed : Visibility.Visible;
+
+        PotModeButton.Style = (Style)FindResource(isImu ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
+        ImuModeButton.Style = (Style)FindResource(isImu ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+
+        // 回报率下拉：POT 用 report_hz（30/60/90/120），IMU 用 imu_hz（50/100）
+        PotRateComboBox.Visibility = isImu ? Visibility.Collapsed : Visibility.Visible;
+        ImuRateComboBox.Visibility = isImu ? Visibility.Visible : Visibility.Collapsed;
+
+        // 「恢复推荐」只对 POT 有意义（IMU 没有推荐引脚可恢复）
+        ResetDefaultsButton.Visibility = isImu ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnReadPinConfigClick(object sender, RoutedEventArgs e)
+        => ReadPinConfigRequested?.Invoke(this, EventArgs.Empty);
+
+    private void OnResetDefaultsClick(object sender, RoutedEventArgs e)
+        => PotPinPanel.ResetToRecommended();
+
+    /// <summary>IMU 引脚面板（主窗口读写配置用）。</summary>
+    public ImuPinConfigPanel ImuPins => ImuPinPanel;
+
+    /// <summary>POT 引脚面板（主窗口读写配置用）。</summary>
+    public PotPinConfigPanel PotPins => PotPinPanel;
 
     public void UpdateDashboard(FirmwareDashboardState state)
     {
@@ -21,10 +117,10 @@ public partial class FirmwarePage : UserControl
         FirmwareProgressBar.IsIndeterminate = busy;
         FirmwareProgressBar.Value = busy ? 0 : 1;
         FirmwareProgressTextBlock.Text = string.IsNullOrWhiteSpace(text) ? "等待开始" : text;
-        StartFlashButton.IsEnabled = !busy;
-        RefreshCatalogButton.IsEnabled = !busy;
-        RefreshPortsButton.IsEnabled = !busy;
-        ReverifyButton.IsEnabled = !busy;
+
+        // 操作按钮已下移到两个引脚配置面板里，两个面板都同步一下启用状态。
+        PotPinPanel.SetActionButtonsEnabled(!busy);
+        ImuPinPanel.SetActionButtonsEnabled(!busy);
     }
 
     public void SetProgressText(string text)
@@ -56,48 +152,7 @@ public partial class FirmwarePage : UserControl
         return Window.GetWindow(this) as MainWindow;
     }
 
-    private async void OnStartFlashClick(object sender, RoutedEventArgs e)
-    {
-        var owner = GetOwnerWindow();
-        if (owner is not null)
-        {
-            await owner.StartFirmwareFlowAsync();
-        }
-    }
-
-    private async void OnRefreshCatalogClick(object sender, RoutedEventArgs e)
-    {
-        var owner = GetOwnerWindow();
-        if (owner is not null)
-        {
-            await owner.RefreshFirmwareCatalogAsync(forceReload: true);
-        }
-    }
-
-    private async void OnRefreshPortsClick(object sender, RoutedEventArgs e)
-    {
-        var owner = GetOwnerWindow();
-        if (owner is not null)
-        {
-            await owner.RefreshFirmwarePortsOnlyAsync();
-        }
-    }
-
-    private async void OnReverifyClick(object sender, RoutedEventArgs e)
-    {
-        var owner = GetOwnerWindow();
-        if (owner is not null)
-        {
-            await owner.ReverifySelectedFirmwareAsync();
-        }
-    }
-
-    private void OnClearLogClick(object sender, RoutedEventArgs e)
-    {
-        GetOwnerWindow()?.ClearAllLogs();
-    }
-
-    private void OnFirmwarePackageChanged(object sender, SelectionChangedEventArgs e)
+    private async void OnFirmwarePackageChanged(object sender, SelectionChangedEventArgs e)
     {
         GetOwnerWindow()?.NotifyFirmwarePackageSelectionChanged();
     }

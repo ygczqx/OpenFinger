@@ -8,7 +8,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="40,36,40,36" MaxWidth="1080">
             <controls:PageHeader Title="预览"
-                                 Description="直接加载 SteamVR 自带的 vr_glove 手套模型，在 WPF 里渲染双手。" />
+                                 Description="加载 SteamVR 自带的 vr_glove 手套模型渲染双手；数据可选 GUI 或驱动来源。" />
 
             <Border Style="{StaticResource CardBorderStyle}" Padding="24">
                 <StackPanel>
@@ -27,45 +27,28 @@
                     <StackPanel Orientation="Horizontal"
                                 HorizontalAlignment="Center"
                                 Margin="0,14,0,0">
-                        <TextBlock Text="测试 curl"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource BrushSubText}"
-                                   FontSize="12"
-                                   Margin="0,0,10,0" />
-                        <Slider x:Name="CurlSlider"
-                                Width="220"
-                                Minimum="0"
-                                Maximum="1"
-                                Value="0"
-                                VerticalAlignment="Center"
-                                ValueChanged="OnCurlSliderChanged" />
-                        <TextBlock x:Name="CurlText"
-                                   Text="0%"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource BrushSubText}"
-                                   FontSize="12"
-                                   Margin="10,0,0,0" />
-                        <CheckBox x:Name="FollowLiveToggle"
-                                  Content="跟随实时数据"
-                                  VerticalAlignment="Center"
-                                  Foreground="{DynamicResource BrushSubText}"
-                                  FontSize="12"
-                                  Margin="18,0,0,0"
-                                  IsChecked="False" />
-                        <CheckBox x:Name="SkeletonToggle"
-                                  Content="显示骨架"
-                                  VerticalAlignment="Center"
-                                  Foreground="{DynamicResource BrushSubText}"
-                                  FontSize="12"
-                                  Margin="18,0,0,0"
-                                  Checked="OnSkeletonToggleChanged"
-                                  Unchecked="OnSkeletonToggleChanged" />
-                        <Button x:Name="SaveScreenshotButton"
-                                Content="保存截图"
+                        <!-- 固件形态：两个按钮，选中的那个高亮 -->
+                        <Button x:Name="PotModeButton"
+                                Content="POT 模式"
                                 Style="{StaticResource SecondaryButtonStyle}"
                                 Padding="12,4"
-                                Margin="14,0,0,0"
-                                Click="OnSaveScreenshotClick" />
+                                Margin="0,0,6,0"
+                                ToolTip="电位器固件的手指弯曲数据"
+                                Click="OnPotModeClick" />
+                        <Button x:Name="ImuModeButton"
+                                Content="IMU 模式"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Padding="12,4"
+                                Margin="0,0,18,0"
+                                ToolTip="IMU 固件的弯曲 / 张开数据"
+                                Click="OnImuModeClick" />
+
+                        <Button x:Name="SkeletonToggleButton"
+                                Content="显示骨架"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Padding="12,4"
+                                ToolTip="在手套模型上叠一层骨骼点"
+                                Click="OnSkeletonToggleClick" />
                     </StackPanel>
 
                     <TextBlock x:Name="CameraText"

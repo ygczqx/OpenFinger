@@ -69,10 +69,11 @@
                     <Button x:Name="DeviceTabButton" Style="{StaticResource NavButtonStyle}" Click="OnDeviceTabClick" Content="设备" />
                     <Button x:Name="FirmwareTabButton" Style="{StaticResource NavButtonStyle}" Click="OnFirmwareTabClick" Content="固件刷写" />
                     <Button x:Name="CalibrationTabButton" Style="{StaticResource NavButtonStyle}" Click="OnCalibrationTabClick" Content="校准与设置" />
-                    <Button x:Name="ImuTabButton" Style="{StaticResource NavButtonStyle}" Click="OnImuTabClick" Content="IMU" />
                     <Button x:Name="PreviewTabButton" Style="{StaticResource NavButtonStyle}" Click="OnPreviewTabClick" Content="预览" />
+                    <Button x:Name="ImuTabButton" Style="{StaticResource NavButtonStyle}" Click="OnImuTabClick" Content="IMU" />
                 <Button x:Name="GestureTabButton" Style="{StaticResource NavButtonStyle}" Click="OnGestureTabClick" Content="手势" />
-                    <Button x:Name="StatusTabButton" Style="{StaticResource NavButtonStyle}" Click="OnStatusTabClick" Content="状态与日志" />
+                    <Button x:Name="StatusTabButton" Style="{StaticResource NavButtonStyle}" Click="OnStatusTabClick" Content="状态" />
+                    <Button x:Name="LogTabButton" Style="{StaticResource NavButtonStyle}" Click="OnLogTabClick" Content="日志" />
                     <Button x:Name="SettingsTabButton" Style="{StaticResource NavButtonStyle}" Click="OnSettingsTabClick" Content="设置" />
                     <Button x:Name="AboutTabButton" Style="{StaticResource NavButtonStyle}" Click="OnAboutTabClick" Content="关于" />
                 </StackPanel>
@@ -173,6 +174,7 @@
                 <pages:PreviewPage x:Name="PreviewPageView" Visibility="Collapsed" />
         <pages:GesturePage x:Name="GesturePageView" Visibility="Collapsed" />
                 <pages:StatusPage x:Name="StatusPageView" Visibility="Collapsed" />
+                <pages:LogPage x:Name="LogPageView" Visibility="Collapsed" />
                 <pages:SettingsPage x:Name="SettingsPageView" Visibility="Collapsed" />
                 <pages:AboutPage x:Name="AboutPageView" Visibility="Collapsed" />
             </Grid>

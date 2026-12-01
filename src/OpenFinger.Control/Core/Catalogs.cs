@@ -61,6 +61,7 @@ public static class UiPageCatalog
 {
     public const string Home = "home";
     public const string Status = "status";
+    public const string Log = "log";
     public const string Devices = "devices";
     public const string Firmware = "firmware";
     public const string Calibration = "calibration";
@@ -73,6 +74,7 @@ public static class UiPageCatalog
     {
         new FirmwareModeOption { Value = Home, Label = "开始" },
         new FirmwareModeOption { Value = Status, Label = "状态" },
+        new FirmwareModeOption { Value = Log, Label = "日志" },
         new FirmwareModeOption { Value = Devices, Label = "设备" },
         new FirmwareModeOption { Value = Firmware, Label = "固件" },
         new FirmwareModeOption { Value = Calibration, Label = "校准" },

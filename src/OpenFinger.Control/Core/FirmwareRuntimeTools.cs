@@ -83,6 +83,19 @@ public sealed class SerialStatusDto
     public int BatteryAdcPin { get; set; } = -1;
     public int BatteryChargePin { get; set; } = -1;
     public int HapticPin { get; set; } = -1;
+    public int ButtonSystemPin { get; set; } = -1;
+    public int ButtonAPin { get; set; } = -1;
+    public int ButtonBPin { get; set; } = -1;
+    public int TrackingSwitchPin { get; set; } = -1;
+    public string? TrackingSwitchMode { get; set; }
+    public string? ImuSdaList { get; set; }
+    public string? ImuSclList { get; set; }
+    /// <summary>6 颗 IMU 各自的轴向映射（"x,y,z|-x,y,z|..."）；单份时由调用方按 6 颗统一处理。</summary>
+    public string? ImuMapList { get; set; }
+    /// <summary>IMU 固件实际使用的采样/上报频率（imu_hz）。POT 固件也有这个字段但通常是默认值。</summary>
+    public int ImuHz { get; set; }
+    public bool? PotOnly { get; set; }
+    public bool? ImuOnly { get; set; }
     public int HapticDuty { get; set; } = -1;
     public int HapticPulseMs { get; set; } = -1;
     public bool BatteryAvailable { get; set; }
@@ -343,6 +356,17 @@ public static class OpenFingerWire
             BatteryAdcPin = GetInt(root, "battery_adc_pin", -1),
             BatteryChargePin = GetInt(root, "battery_charge_pin", -1),
             HapticPin = GetInt(root, "haptic_pin", -1),
+            ButtonSystemPin = GetInt(root, "button_system_pin", -1),
+            ButtonAPin = GetInt(root, "button_a_pin", -1),
+            ButtonBPin = GetInt(root, "button_b_pin", -1),
+            TrackingSwitchPin = GetInt(root, "tracking_switch_pin", -1),
+            TrackingSwitchMode = GetString(root, "tracking_switch_mode"),
+            ImuSdaList = GetString(root, "imu_sda"),
+            ImuSclList = GetString(root, "imu_scl"),
+            ImuMapList = GetString(root, "imu_map_list") ?? GetString(root, "imu_map"),
+            ImuHz = GetInt(root, "imu_hz", 0),
+            PotOnly = GetBool(root, "pot_only"),
+            ImuOnly = GetBool(root, "imu_only"),
             HapticDuty = GetInt(root, "haptic_duty", -1),
             HapticPulseMs = GetInt(root, "haptic_pulse_ms", -1),
             BatteryAvailable = GetBool(root, "battery_available") ?? false,
@@ -361,7 +385,17 @@ public static class OpenFingerWire
         return string.Join("&", fields.Select(item => $"{Uri.EscapeDataString(item.Key)}={Uri.EscapeDataString(item.Value ?? string.Empty)}"));
     }
 
-    private static string? GetString(JsonObject root, string name) => root.TryGetPropertyValue(name, out var node) ? node?.GetValue<string>() : null;
+    private static string? GetString(JsonObject root, string name)
+    {
+        // 同一字段在不同固件里类型不同（例如 imu_sda 在 POT 固件是数字、在 IMU 固件是 "6,11,..." 字符串），
+        // 所以统一按文本取值，不要直接 GetValue<string>()（数字会抛异常）。
+        if (!root.TryGetPropertyValue(name, out var node) || node is null)
+        {
+            return null;
+        }
+
+        return node is JsonValue value && value.TryGetValue<string>(out var text) ? text : node.ToString();
+    }
     private static int GetInt(JsonObject root, string name, int fallback) => root.TryGetPropertyValue(name, out var node) && node is not null && int.TryParse(node.ToString(), out var value) ? value : fallback;
     private static bool? GetBool(JsonObject root, string name) => root.TryGetPropertyValue(name, out var node) && node is not null && bool.TryParse(node.ToString(), out var value) ? value : null;
 

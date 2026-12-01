@@ -241,10 +241,10 @@ public sealed class SkinnedGlove
         return bounds;
     }
 
-    /// <summary>应用五指 curl（0=张开，1=握拳）。</summary>
-    public void ApplyPose(IReadOnlyList<float> curls)
+    /// <summary>应用五指 curl（0=张开，1=握拳），可选左右张开 splays（-1..1）。</summary>
+    public void ApplyPose(IReadOnlyList<float> curls, IReadOnlyList<float>? splays = null)
     {
-        var local = HandPose.Evaluate(_right, curls);
+        var local = HandPose.Evaluate(_right, curls, splays);
 
         var modelLocal = new Mat4[BoneCount];
         var world = new Mat4[BoneCount];

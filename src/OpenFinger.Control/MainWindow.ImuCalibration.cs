@@ -71,16 +71,11 @@ public partial class MainWindow
         var valid = _imuCalibration.Fingers.Where(f => f.Valid).ToList();
         var sideName = _imuCalibration.Side == "left" ? "左手" : "右手";
         var splayFingers = valid.Count(f => f.HasSplayAxis);
-        var legacy = valid.Count > 0 && valid.All(f => !f.HasBendAxis);
         var message = $"已校准（{sideName}，{valid.Count} 根手指：{DescribeValidFingers(_imuCalibration)}）"
                       + $" {_imuCalibration.CalibratedUtc.ToLocalTime():MM-dd HH:mm}："
                       + $"张开 {valid.Average(f => f.OpenDeg):F0}° / 握拳 {valid.Average(f => f.FistDeg):F0}°"
                       + (splayFingers > 0 ? $" / 张开轴 {splayFingers} 根" : " / 张开轴未校准")
                       + "。";
-        if (legacy)
-        {
-            message += " 当前是旧版校准，重新校准一次才能用上弯曲轴。";
-        }
 
         // 每根手指的具体角度，方便判断哪根装反了/幅度太小
         var perFinger = new List<string>();
@@ -187,8 +182,8 @@ public partial class MainWindow
                 var fist = MultiplyQuat(ConjugateQuat(reference), captured[1][finger]!.Value);
                 var spread = MultiplyQuat(ConjugateQuat(reference), captured[2][finger]!.Value);
 
-                // 参考 SlimeVR：把「张开→握拳」这次旋转的轴当作该手指的弯曲轴，
-                // 以后运行时只取绕这个轴的分量，安装角度怎么歪都不影响。
+                // 把「伸直→握拳」这次旋转的轴当作该手指的弯曲轴，
+                // 以后运行时只取绕这个轴的分量。
                 var bendAxis = QuaternionAxis(fist);
                 var openDeg = 0.0;
                 var fistDeg = bendAxis.Length > 1e-6
@@ -200,17 +195,20 @@ public partial class MainWindow
                 var splayDeg = splayAxis.Length > 1e-6
                     ? Math.Abs(SignedAngleDegrees(spread, splayAxis))
                     : 0.0;
-                if (splayDeg < 8.0)
+                if (splayDeg < 8.0 || splayDeg > 120.0)
                 {
                     splayAxis = new System.Windows.Media.Media3D.Vector3D(0, 0, 0);
                     splayDeg = 0.0;
                 }
 
-                // 伸直→握拳至少要拉开 20°（方向不限），否则说明这一步没采到有效动作
-                if (Math.Abs(fistDeg - openDeg) < 20.0)
+                // 伸直→握拳的角度必须落在物理上说得通的范围：
+                // 手指从伸直到握拳一般 40°~150°。太小说明没采到动作，
+                // 超过 150° 基本是采样时手腕动了或轴选歪了，
+                // 这两种情况都按 60° 兜底，否则运行时弯曲量会被压扁或一直饱和。
+                if (fistDeg < 20.0 || fistDeg > 150.0)
                 {
                     weak.Add($"{ImuFingerNames[finger]}（{openDeg:F0}°→{fistDeg:F0}°）");
-                    fistDeg = openDeg + 60.0;
+                    fistDeg = 60.0;
                 }
 
                 calibration.Fingers.Add(new ImuFingerCalibration
@@ -356,19 +354,14 @@ public partial class MainWindow
 
             var q = new Quaternion(fingerW[finger], fingerX[finger], fingerY[finger], fingerZ[finger]);
             q.Normalize();
-            var relative = MultiplyQuat(hand, ConjugateQuat(q));
+            // 与运行时保持一致：rel = conj(hand) ⊗ finger（手背坐标系为基准）
+            var relative = MultiplyQuat(ConjugateQuat(hand), q);
             relative.Normalize();
             result[finger] = relative;
         }
 
         return result;
     }
-
-    /// <summary>
-    /// 相对参考姿态的 curl（度）。带符号，不做绝对值 ——
-    /// 手指往哪边弯取决于 IMU 的安装方向，正负不能预设，交给"张开/握拳"两点去定。
-    /// </summary>
-    private static double CurlDegreesFromRelative(Quaternion relative) => PitchDegrees(relative);
 
     /// <summary>取四元数旋转轴（单位向量）；接近单位四元数时返回零向量。</summary>
     private static System.Windows.Media.Media3D.Vector3D QuaternionAxis(Quaternion q)
@@ -381,6 +374,10 @@ public partial class MainWindow
     /// <summary>
     /// 相对旋转绕指定轴的有符号角度（度）。等价于 swing-twist 分解里的 twist 分量：
     /// q 的矢量部分在轴上的投影是 sin(θ/2)，所以 θ = 2·atan2(proj, w)。
+    ///
+    /// 注意：四元数 q 和 -q 表示同一个旋转。若不先把 w 规范到非负，
+    /// w<0 时 atan2 会给出 360°-θ，实测里就出现过 222°、186° 这种假角度，
+    /// 校准得到的握拳量被放大，运行时弯曲量被压缩甚至饱和。
     /// </summary>
     private static double SignedAngleDegrees(Quaternion q, System.Windows.Media.Media3D.Vector3D axis)
     {
@@ -390,16 +387,38 @@ public partial class MainWindow
             return 0.0;
         }
 
+        var w = q.W;
+        var x = q.X;
+        var y = q.Y;
+        var z = q.Z;
+        if (w < 0)
+        {
+            w = -w;
+            x = -x;
+            y = -y;
+            z = -z;
+        }
+
         var normalized = axis / length;
-        var vector = new System.Windows.Media.Media3D.Vector3D(q.X, q.Y, q.Z);
+        var vector = new System.Windows.Media.Media3D.Vector3D(x, y, z);
         var projection = System.Windows.Media.Media3D.Vector3D.DotProduct(vector, normalized);
-        return 2.0 * Math.Atan2(projection, q.W) * 180.0 / Math.PI;
+        return 2.0 * Math.Atan2(projection, w) * 180.0 / Math.PI;
     }
 
-    /// <summary>有校准数据时，把实测相对姿态换算成 0..1 的弯曲量。</summary>
-    private bool TryGetCalibratedCurl(int finger, Quaternion relative, out double curl)
+    /// <summary>
+    /// 相对参考姿态的 curl（度）。带符号，不做绝对值 ——
+    /// 手指往哪边弯取决于 IMU 的安装方向，正负不能预设，交给"张开/握拳"两点去定。
+    /// </summary>
+    private static double CurlDegreesFromRelative(Quaternion relative) => PitchDegrees(relative);
+
+    /// <summary>
+    /// 有校准数据时，取出「绕弯曲轴的有符号角度」（度），供自适应量程归一化。
+    /// 不再直接返回 0..1 的 curl —— 那需要除以 FistDeg，而 FistDeg 实测误差很大。
+    /// </summary>
+    private bool TryGetCalibratedCurl(int finger, Quaternion relative, out double curl, out double angleDeg)
     {
         curl = 0.0;
+        angleDeg = 0.0;
 
         var calibration = _imuCalibration;
         if (calibration is null || finger < 0 || finger >= calibration.Fingers.Count)
@@ -424,17 +443,8 @@ public partial class MainWindow
                 new System.Windows.Media.Media3D.Vector3D(entry.AxisX, entry.AxisY, entry.AxisZ))
             : CurlDegreesFromRelative(relativeToReference);
 
-        // 张开、握拳两点的符号可能是反的（取决于 IMU 安装方向），
-        // 所以直接用两点连线做映射，不假设谁大谁小：
-        //   degrees == OpenDeg → 0（张开）
-        //   degrees == FistDeg → 1（握拳）
-        var span = entry.FistDeg - entry.OpenDeg;
-        if (Math.Abs(span) < 10.0)
-        {
-            return false;
-        }
-
-        curl = Math.Clamp((degrees - entry.OpenDeg) / span, 0.0, 1.0);
+        // 弯曲角应取绝对值：手指只能往掌心方向弯，负值同样是弯曲。
+        angleDeg = Math.Abs(degrees);
+        curl = angleDeg;
         return true;
-    }
-}
+    }}

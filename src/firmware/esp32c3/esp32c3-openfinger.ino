@@ -225,10 +225,13 @@ uint32_t imuSeq = 0;
 uint32_t imuNextMs = 0;
 static void imuApplyConfig();
 
-// 轴向映射：传感器实际安装方向与"X右/Y前/Z上"不一致时用来纠正
-// imuMap[i] = 第 i 个输出轴取自哪个原始轴(0=X,1=Y,2=Z)；imuMapSign[i] 为符号
+// 轴向映射：传感器实际安装方向与"X右/Y前/Z上"不一致时用来纠正。
+// imuMap[i] = 第 i 个输出轴取自哪个原始轴(0=X,1=Y,2=Z)；imuMapSign[i] 为符号。
+// 这份是纯 IMU 固件每颗传感器各自的映射（slot 0=手背 … 5=小指）；
+// 单颗模式（电位器固件）只用 slot 0 这一份。
 int imuMap[3] = {0, 1, 2};
 int imuMapSign[3] = {1, 1, 1};
+
 static bool imuReadRegsBytewise(uint8_t startReg, uint8_t* buffer, size_t length);
 
 #ifndef OPENFINGER_IMU_MUX
@@ -236,6 +239,17 @@ static bool imuReadRegsBytewise(uint8_t startReg, uint8_t* buffer, size_t length
 #endif
 #ifndef OPENFINGER_IMU_CHANNELS
 #define OPENFINGER_IMU_CHANNELS 6
+#endif
+
+#if OPENFINGER_IMU_ONLY
+// 每颗 IMU 的轴向映射：6 颗传感器朝向各不相同，必须单独配置，
+// 否则一副手套里除了对齐的那颗，其余都会算错姿态。
+int g_imuMap[OPENFINGER_IMU_CHANNELS][3] = {
+    {0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2},
+};
+int g_imuMapSign[OPENFINGER_IMU_CHANNELS][3] = {
+    {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1},
+};
 #endif
 
 #if OPENFINGER_IMU_ONLY
@@ -293,6 +307,84 @@ static String imuMapToText() {
   }
   return out;
 }
+
+#if OPENFINGER_IMU_ONLY
+// 把 slot 的映射拼成 "x,-z,y"
+static String imuSlotMapToText(uint8_t slot) {
+  String out;
+  if (slot >= OPENFINGER_IMU_CHANNELS) {
+    return "x,y,z";
+  }
+  for (int i = 0; i < 3; i++) {
+    if (i > 0) out += ',';
+    if (g_imuMapSign[slot][i] < 0) out += '-';
+    const int axis = (g_imuMap[slot][i] >= 0 && g_imuMap[slot][i] <= 2) ? g_imuMap[slot][i] : i;
+    out += (char)('x' + axis);
+  }
+  return out;
+}
+
+// 6 颗各自的映射列表，形如 "x,y,z|x,y,z|-x,y,z|..."，竖线分隔
+static String imuMapListToText() {
+  String out;
+  for (uint8_t slot = 0; slot < OPENFINGER_IMU_CHANNELS; slot++) {
+    if (slot > 0) out += '|';
+    out += imuSlotMapToText(slot);
+  }
+  return out;
+}
+
+// 解析单颗的映射文本，写入 g_imuMap/g_imuMapSign；返回是否解析到至少一个轴
+static bool imuParseSlotMap(const String& text, uint8_t slot) {
+  if (slot >= OPENFINGER_IMU_CHANNELS) {
+    return false;
+  }
+
+  int axis = 0;
+  int i = 0;
+  bool any = false;
+  while (i < (int)text.length() && axis < 3) {
+    int sign = 1;
+    while (i < (int)text.length() && (text[i] == ' ' || text[i] == ',')) i++;
+    if (i < (int)text.length() && (text[i] == '-' || text[i] == '+')) {
+      if (text[i] == '-') sign = -1;
+      i++;
+    }
+    if (i < (int)text.length()) {
+      const char c = tolower(text[i]);
+      const int src = (c == 'x') ? 0 : (c == 'y') ? 1 : (c == 'z') ? 2 : -1;
+      if (src >= 0) {
+        g_imuMap[slot][axis] = src;
+        g_imuMapSign[slot][axis] = sign;
+        axis++;
+        any = true;
+      }
+      i++;
+    }
+  }
+  return any;
+}
+
+// 解析整串：既接受 "a|b|c|d|e|f"，也接受老格式的单份 "x,y,z"（这时 6 颗统一使用）
+static void imuApplyMapListText(const String& text) {
+  if (text.indexOf('|') < 0) {
+    for (uint8_t slot = 0; slot < OPENFINGER_IMU_CHANNELS; slot++) {
+      imuParseSlotMap(text, slot);
+    }
+    return;
+  }
+
+  int start = 0;
+  uint8_t slot = 0;
+  while (start <= (int)text.length() && slot < OPENFINGER_IMU_CHANNELS) {
+    int end = text.indexOf('|', start);
+    if (end < 0) end = text.length();
+    imuParseSlotMap(text.substring(start, end), slot);
+    slot++;
+    start = end + 1;
+  }
+}
+#endif
 
 // 解析并应用轴向映射，形如 "x,-z,y"（逗号或空格分隔）
 static void imuApplyMapText(const String& text) {
@@ -766,6 +858,9 @@ static String statusJson() {
   json += ",\"haptic_pin\":" + String(hapticPin);
   json += ",\"haptic_duty\":" + String(hapticDuty);
   json += ",\"haptic_pulse_ms\":" + String(hapticPulseMs);
+  json += ",\"button_system_pin\":" + String(buttonSystemPin);
+  json += ",\"button_a_pin\":" + String(buttonAPin);
+  json += ",\"button_b_pin\":" + String(buttonBPin);
 #endif
   json += ",\"imu_present\":" + String(imuPresent ? "true" : "false");
   json += ",\"imu_chip_id\":" + String(imuChipId);
@@ -779,6 +874,7 @@ static String statusJson() {
   json += ",\"host_active\":" + String(hostActive ? "true" : "false");
 #if OPENFINGER_IMU_ONLY
   json += ",\"imu_only\":true";
+  json += ",\"pot_only\":false";
   json += ",\"imu_sensors\":" + String(g_imuCount);
   json += ",\"imu_sda\":\"";
   for (uint8_t slot = 0; slot < OPENFINGER_IMU_CHANNELS; slot++) {
@@ -796,10 +892,17 @@ static String statusJson() {
   json += String(g_tcaPresent ? "true" : "false");
 #else
   json += ",\"imu_only\":false";
+  json += ",\"pot_only\":true";
 #endif
+#if OPENFINGER_IMU_ONLY
+  // 纯 IMU 固件：6 颗各自的映射，用竖线分隔；imu_map 仍给第 0 颗做兼容
+  json += ",\"imu_map\":\"" + imuSlotMapToText(0) + "\"";
+  json += ",\"imu_map_list\":\"" + imuMapListToText() + "\"";
+#else
   json += ",\"imu_map\":\"" + String(imuMapSign[0] < 0 ? "-" : "") + String((char)('x' + imuMap[0])) +
           "," + String(imuMapSign[1] < 0 ? "-" : "") + String((char)('x' + imuMap[1])) +
           "," + String(imuMapSign[2] < 0 ? "-" : "") + String((char)('x' + imuMap[2])) + "\"";
+#endif
   json += ",\"tracking_enabled\":" + String(trackingEnabled ? "true" : "false");
   json += ",\"tracking_switch_pin\":" + String(trackingSwitchPin);
   json += ",\"tracking_switch_mode\":\"" + String(trackingSwitchModeName()) + "\"";
@@ -907,7 +1010,11 @@ static void saveRuntimeConfig() {
   // 写入被静默丢弃，于是重启后 NVS 里根本没有 imu_sda_list —— 表现在上层就是
   // "GUI 里配好了、刷写日志也打印了，但 IMU 页永远没数据"。
   prefs.putInt("imu_hz", (int)imuHz);
+#if OPENFINGER_IMU_ONLY
+  prefs.putString("imu_map", imuMapListToText());
+#else
   prefs.putString("imu_map", imuMapToText());
+#endif
 #if OPENFINGER_IMU_ONLY
   prefs.putString("imu_sda_list", buildPinListText(g_imuSda, OPENFINGER_IMU_CHANNELS));
   prefs.putString("imu_scl_list", buildPinListText(g_imuScl, OPENFINGER_IMU_CHANNELS));
@@ -945,7 +1052,13 @@ static void loadRuntimeConfig() {
   {
     String savedMap = prefs.getString("imu_map", "");
     if (savedMap.length() > 0) {
+#if OPENFINGER_IMU_ONLY
+      // 纯 IMU 固件：存的是 6 颗各自的映射（"a|b|c|d|e|f"）；
+      // 老固件存的是单份 "x,y,z"，imuApplyMapListText 会把它当成 6 颗统一。
+      imuApplyMapListText(savedMap);
+#else
       imuApplyMapText(savedMap);
+#endif
     }
   }
 
@@ -1088,7 +1201,13 @@ static bool applyAdcConfig(const String& query) {
   if (imuSerialText.length() > 0) { imuSerialDebug = imuSerialText.toInt() != 0; }
 
   if (imuMapText.length() > 0) {
+#if OPENFINGER_IMU_ONLY
+    // 每次配置都会带上完整列表（"a|b|c|d|e|f"），直接整体覆盖。
+    // 若只传了单份 "x,y,z"，则 6 颗统一成这一份。
+    imuApplyMapListText(imuMapText);
+#else
     imuApplyMapText(imuMapText);
+#endif
     imuConfigChanged = true;
   }
 #if OPENFINGER_IMU_ONLY
@@ -1146,6 +1265,7 @@ static bool applyAdcConfig(const String& query) {
   if (imuConfigChanged) {
 #if OPENFINGER_IMU_ONLY
     imuOnlyInit();      // IMU 固件：按每颗自己的引脚重新初始化 6 路
+    imuCalibrateBias(); // 重新初始化后陀螺零偏要重新标定，否则会带着旧偏移积分
 #else
     imuApplyConfig();
 #endif
@@ -2237,9 +2357,29 @@ static void imuUpdateSlot(uint8_t slot) {
   const int16_t gx = (int16_t)((raw[1] << 8) | raw[0]);
   const int16_t gy = (int16_t)((raw[3] << 8) | raw[2]);
   const int16_t gz = (int16_t)((raw[5] << 8) | raw[4]);
-  const int16_t ax = (int16_t)((raw[7] << 8) | raw[6]);
-  const int16_t ay = (int16_t)((raw[9] << 8) | raw[8]);
-  const int16_t az = (int16_t)((raw[11] << 8) | raw[10]);
+  const int16_t axRaw = (int16_t)((raw[7] << 8) | raw[6]);
+  const int16_t ayRaw = (int16_t)((raw[9] << 8) | raw[8]);
+  const int16_t azRaw = (int16_t)((raw[11] << 8) | raw[10]);
+
+  // 每颗 IMU 各自的轴向映射：6 颗贴的位置/朝向都不同，共用一份映射必然错 5 颗。
+  // 映射必须在单位换算和姿态融合之前做，否则积分出来的四元数还是错的。
+  const int16_t accRaw[3] = { axRaw, ayRaw, azRaw };
+  const int16_t gyroRaw[3] = { gx, gy, gz };
+  int16_t mappedAcc[3] = { accRaw[0], accRaw[1], accRaw[2] };
+  int16_t mappedGyro[3] = { gyroRaw[0], gyroRaw[1], gyroRaw[2] };
+  for (int axis = 0; axis < 3; axis++) {
+    const int src = (g_imuMap[slot][axis] >= 0 && g_imuMap[slot][axis] <= 2) ? g_imuMap[slot][axis] : axis;
+    const int16_t sign = (g_imuMapSign[slot][axis] < 0) ? -1 : 1;
+    mappedAcc[axis] = sign * accRaw[src];
+    mappedGyro[axis] = sign * gyroRaw[src];
+  }
+
+  const int16_t ax = mappedAcc[0];
+  const int16_t ay = mappedAcc[1];
+  const int16_t az = mappedAcc[2];
+  const int16_t gxM = mappedGyro[0];
+  const int16_t gyM = mappedGyro[1];
+  const int16_t gzM = mappedGyro[2];
 
   const uint32_t nowUs = micros();
   float dt = s->lastMicros == 0 ? (1.0f / 50.0f) : (float)(nowUs - s->lastMicros) * 1e-6f;
@@ -2252,9 +2392,9 @@ static void imuUpdateSlot(uint8_t slot) {
   const float gyroScale = (1.0f / 16.4f) * 0.017453292519943295f;
 
   const float axg = ax * accScale, ayg = ay * accScale, azg = az * accScale;
-  const float gx_raw = gx * gyroScale;
-  const float gy_raw = gy * gyroScale;
-  const float gz_raw = gz * gyroScale;
+  const float gx_raw = gxM * gyroScale;
+  const float gy_raw = gyM * gyroScale;
+  const float gz_raw = gzM * gyroScale;
 
   const float gxr = gx_raw - s->gbias[0];
   const float gyr_ = gy_raw - s->gbias[1];
@@ -2405,6 +2545,10 @@ void setup() {
   imuApplyConfig();
 #else
   imuOnlyInit();
+  // 上电做一次陀螺零偏标定：gbias 默认是 {0,0,0}，不标定的话每颗 IMU 的
+  // 零偏会直接进积分，表现为"手掌不动，姿态也在缓慢漂移"。
+  // 要求上电时保持静止；静止检测也会在运行时继续微调。
+  imuCalibrateBias();
 #endif
 
   WiFi.mode(WIFI_STA);

@@ -202,6 +202,8 @@ public class FirmwareConfigState
     public string ImuSclList { get; set; } = "-1,-1,-1,-1,-1,-1";
     public int ImuHz { get; set; } = 50;
     public string ImuMap { get; set; } = "x,y,z";
+    /// <summary>6 颗 IMU 各自的轴向映射，竖线分隔（"x,y,z|-x,y,z|..."）。</summary>
+    public string ImuMapList { get; set; } = "x,y,z|x,y,z|x,y,z|x,y,z|x,y,z|x,y,z";
 }
 
 public sealed class FirmwareConfig : FirmwareConfigState

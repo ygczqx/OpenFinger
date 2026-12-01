@@ -35,8 +35,15 @@ public static class HandPose
         return -1;
     }
 
-    /// <summary>按五指 curl（0=张开，1=握拳）在 open/fist 参考姿态之间插值。</summary>
-    public static BonePose[] Evaluate(bool right, IReadOnlyList<float> curls)
+    /// <summary>
+    /// 按五指 curl（0=张开，1=握拳）在 open/fist 参考姿态之间插值。
+    /// splays 非空时，再给每根手指的掌骨叠一次左右张开旋转（-1..1），
+    /// 和驱动 HandSkeleton 的做法一致：掌骨转，整根手指跟着摆。
+    /// </summary>
+    public static BonePose[] Evaluate(
+        bool right,
+        IReadOnlyList<float> curls,
+        IReadOnlyList<float>? splays = null)
     {
         var open = right ? HandPoseTables.RightOpen : HandPoseTables.LeftOpen;
         var fist = right ? HandPoseTables.RightFist : HandPoseTables.LeftFist;
@@ -55,10 +62,49 @@ public static class HandPose
 
             var openRotation = new Quaternion(open[offset + 5], open[offset + 6], open[offset + 7], open[offset + 4]);
             var fistRotation = new Quaternion(fist[offset + 5], fist[offset + 6], fist[offset + 7], fist[offset + 4]);
-            result[bone] = new BonePose(position, Slerp(openRotation, fistRotation, t));
+            var rotation = Slerp(openRotation, fistRotation, t);
+
+            if (splays is not null && finger >= 0 && IsMetacarpal(bone, finger))
+            {
+                var splay = Math.Clamp(splays.Count > finger ? splays[finger] : 0f, -1f, 1f);
+                // 弯曲越大，张开越小：单颗 IMU 的 curl 会漏进 splay，不压就会随手一弯往两边甩
+                splay *= 1.0f - (0.85f * (float)t);
+                if (Math.Abs(splay) > 0.01f)
+                {
+                    // 与驱动一致：绕掌骨本地 Y 轴旋转
+                    var splayRotation = new Quaternion(
+                        new Vector3D(0, 1, 0),
+                        splay * SplayDegreesPerUnit);
+                    rotation = Quaternion.Multiply(splayRotation, rotation);
+                }
+            }
+
+            result[bone] = new BonePose(position, rotation);
         }
 
         return result;
+    }
+
+    /// <summary>每单位 splay 对应的掌骨旋转角度（与驱动 HandSkeleton 保持一致）。</summary>
+    public const double SplayDegreesPerUnit = 18.0;
+
+    /// <summary>该骨骼是否是所属手指的掌骨（2/6/11/16/21）。</summary>
+    private static bool IsMetacarpal(int bone, int finger)
+    {
+        return bone == MetacarpalOf(finger);
+    }
+
+    /// <summary>第 finger 根手指的掌骨索引。</summary>
+    public static int MetacarpalOf(int finger)
+    {
+        return finger switch
+        {
+            0 => 2,    // thumb0
+            1 => 6,    // index0
+            2 => 11,   // middle0
+            3 => 16,   // ring0
+            _ => 21,   // pinky0
+        };
     }
 
     /// <summary>把局部变换合成为世界变换。</summary>

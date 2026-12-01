@@ -58,3 +58,6 @@ package-build.exit
 .codex_temp/
 backups/
 src/OpenFinger.Control/OpenFingerbuildcheck 2/
+
+# Local screenshot scratch
+.workbuddy/

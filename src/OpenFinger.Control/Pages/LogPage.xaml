@@ -1,0 +1,63 @@
+<UserControl x:Class="OpenFinger.Control.Pages.LogPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:OpenFinger.Control.Controls"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             Background="{DynamicResource BrushBg}"
+             Style="{StaticResource PageTransitionStyle}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="40,36,40,36" MaxWidth="1040">
+            <Grid Margin="0,0,0,24">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <controls:PageHeader Title="日志" Description="这里看刷写与运行摘要、原始日志。" Margin="0" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ClearLogButton"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="14,6"
+                            VerticalAlignment="Center"
+                            Content="清空日志"
+                            Click="OnClearLogClick" />
+                </StackPanel>
+            </Grid>
+
+            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
+                <StackPanel>
+                    <TextBlock Text="刷写与运行摘要" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
+                    <TextBox x:Name="FriendlyLogTextBox"
+                             Background="{DynamicResource BrushInputReadonly}"
+                             BorderBrush="{DynamicResource BrushBorder}"
+                             BorderThickness="1"
+                             Foreground="{DynamicResource BrushText}"
+                             IsReadOnly="True"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             MinHeight="140"
+                             VerticalScrollBarVisibility="Auto"
+                             FontSize="12.5" />
+                </StackPanel>
+            </Border>
+
+            <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="10" Background="{DynamicResource BrushCodeBg}" Padding="16,14">
+                <StackPanel>
+                    <TextBlock Text="原始日志" Foreground="White" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12" />
+                    <TextBox x:Name="RawLogTextBox"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="{DynamicResource BrushCodeText}"
+                             IsReadOnly="True"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             MinHeight="260"
+                             FontFamily="Consolas"
+                             FontSize="12.5" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -33,18 +33,12 @@ public partial class StatusPage : UserControl
 
         _driverInstalled = state.DriverInstalled;
         UpdateDriverButton.Content = state.DriverInstalled ? "卸载驱动" : "安装驱动";
-        FriendlyLogTextBox.Text = state.FriendlyLog;
-        RawLogTextBox.Text = state.RawLog;
         UpdateControllerStyleEditors(state.ControllerStyle);
     }
 
-    /// <summary>高级面板已改为常显（日志/进程/驱动/报文始终可见），这里保留接口不再隐藏。</summary>
+    /// <summary>状态页不再承载日志，保留接口以兼容既有调用。</summary>
     public void SetProMode(bool enabled)
     {
-        if (AdvancedPanel is not null)
-        {
-            AdvancedPanel.Visibility = Visibility.Visible;
-        }
     }
 
     /// <summary>
@@ -175,11 +169,6 @@ public partial class StatusPage : UserControl
     private void OnOpenConfigClick(object sender, RoutedEventArgs e)
     {
         GetOwnerWindow()?.OpenConfig();
-    }
-
-    private void OnClearLogClick(object sender, RoutedEventArgs e)
-    {
-        GetOwnerWindow()?.ClearAllLogs();
     }
 
     private static void ApplyCard(

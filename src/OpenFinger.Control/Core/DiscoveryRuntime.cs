@@ -34,6 +34,17 @@ public sealed class DiscoveryDevice
     public int BatteryPercent { get; set; } = -1;
     public int BatteryMillivolts { get; set; } = -1;
     public int ChipTempC { get; set; } = int.MinValue;
+    public bool? PotOnly { get; set; }
+    public int TrackingSwitchPin { get; set; } = -1;
+    public string TrackingSwitchMode { get; set; } = "disabled";
+    public int ButtonSystemPin { get; set; } = -1;
+    public int ButtonAPin { get; set; } = -1;
+    public int ButtonBPin { get; set; } = -1;
+    public int BatteryAdcPin { get; set; } = -1;
+    public int BatteryChargePin { get; set; } = -1;
+    public int HapticPin { get; set; } = -1;
+    public string ImuSdaList { get; set; } = "-1,-1,-1,-1,-1,-1";
+    public string ImuSclList { get; set; } = "-1,-1,-1,-1,-1,-1";
     public bool BatteryChargingKnown { get; set; }
     public bool BatteryCharging { get; set; }
     public bool TrackingEnabled { get; set; } = true;
@@ -453,6 +464,16 @@ public sealed class UdpRuntimeMonitor : IDisposable
             JoystickSwPin = GetInt(root, "joystick_sw_pin", -1),
             BatteryAdcPin = GetInt(root, "battery_adc_pin", -1),
             BatteryChargePin = GetInt(root, "battery_charge_pin", -1),
+            HapticPin = GetInt(root, "haptic_pin", -1),
+            ButtonSystemPin = GetInt(root, "button_system_pin", -1),
+            ButtonAPin = GetInt(root, "button_a_pin", -1),
+            ButtonBPin = GetInt(root, "button_b_pin", -1),
+            TrackingSwitchPin = GetInt(root, "tracking_switch_pin", -1),
+            TrackingSwitchMode = GetString(root, "tracking_switch_mode"),
+            ImuSdaList = GetString(root, "imu_sda"),
+            ImuSclList = GetString(root, "imu_scl"),
+            PotOnly = GetBool(root, "pot_only"),
+            ImuOnly = GetBool(root, "imu_only"),
             BatteryAvailable = GetBool(root, "battery_available") ?? false,
             BatteryMillivolts = GetInt(root, "battery_mv", -1),
             ChipTempC = GetInt(root, "chip_temp_c", int.MinValue),
@@ -464,7 +485,17 @@ public sealed class UdpRuntimeMonitor : IDisposable
         };
     }
 
-    private static string? GetString(JsonObject root, string name) => root.TryGetPropertyValue(name, out var node) ? node?.GetValue<string>() : null;
+    private static string? GetString(JsonObject root, string name)
+    {
+        // 同一字段在不同固件里类型不同（例如 imu_sda 在 POT 固件是数字、在 IMU 固件是 "6,11,..." 字符串），
+        // 所以统一按文本取值，不要直接 GetValue<string>()（数字会抛异常）。
+        if (!root.TryGetPropertyValue(name, out var node) || node is null)
+        {
+            return null;
+        }
+
+        return node is JsonValue value && value.TryGetValue<string>(out var text) ? text : node.ToString();
+    }
     private static int GetInt(JsonObject root, string name, int fallback) => root.TryGetPropertyValue(name, out var node) && node is not null && int.TryParse(node.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
     private static bool? GetBool(JsonObject root, string name) => root.TryGetPropertyValue(name, out var node) ? ParseBool(node?.ToString()) : null;
     private static bool? ParseBool(string? value)

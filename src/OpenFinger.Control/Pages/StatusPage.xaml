@@ -14,7 +14,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <controls:PageHeader x:Name="StatusHeader" Title="状态与日志" Description="这里看当前状态、OpenFingerKit、SteamVR 驱动和控制器预设。" Margin="0" />
+                <controls:PageHeader x:Name="StatusHeader" Title="状态" Description="这里看当前状态、OpenFingerKit、SteamVR 驱动和控制器预设。" Margin="0" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- 手部角色模式：手柄 = 角色归真实控制器（按键/摇杆原生可用）
                          手套 = 角色归 OpenFinger 虚拟手（手指驱动）。切换后需要重启 SteamVR 生效。 -->
@@ -125,46 +125,10 @@
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="重启 SteamVR" Click="OnRestartSteamVrClick" />
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="修正配置" Click="OnRepairConfigClick" />
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="打开配置" Click="OnOpenConfigClick" />
-                        <Button Style="{StaticResource SecondaryButtonStyle}" Width="130" Margin="0,0,10,10" Content="清空日志" Click="OnClearLogClick" />
                     </WrapPanel>
                 </StackPanel>
             </Border>
 
-            <StackPanel x:Name="AdvancedPanel" Visibility="Visible">
-                <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
-                    <StackPanel>
-                        <TextBlock Text="刷写与运行摘要" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
-                        <TextBox x:Name="FriendlyLogTextBox"
-                                 Background="{DynamicResource BrushInputReadonly}"
-                                 BorderBrush="{DynamicResource BrushBorder}"
-                                 BorderThickness="1"
-                                 Foreground="{DynamicResource BrushText}"
-                                 IsReadOnly="True"
-                                 AcceptsReturn="True"
-                                 TextWrapping="Wrap"
-                                 MinHeight="140"
-                                 VerticalScrollBarVisibility="Auto"
-                                 FontSize="12.5" />
-                    </StackPanel>
-                </Border>
-
-                <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="10" Background="{DynamicResource BrushCodeBg}" Padding="16,14">
-                    <StackPanel>
-                        <TextBlock Text="原始日志" Foreground="White" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12" />
-                        <TextBox x:Name="RawLogTextBox"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 Foreground="{DynamicResource BrushCodeText}"
-                                 IsReadOnly="True"
-                                 AcceptsReturn="True"
-                                 TextWrapping="Wrap"
-                                 VerticalScrollBarVisibility="Auto"
-                                 MinHeight="260"
-                                 FontFamily="Consolas"
-                                 FontSize="12.5" />
-                    </StackPanel>
-                </Border>
-            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

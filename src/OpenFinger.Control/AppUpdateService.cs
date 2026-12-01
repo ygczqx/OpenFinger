@@ -33,10 +33,10 @@ public sealed class AppPreparedUpdatePackage
 
 public static class AppUpdateService
 {
-    public const string RepositoryOwner = "TheD0ubleC";
+    public const string RepositoryOwner = "ygczqx";
     public const string RepositoryName = "OpenFinger";
-    public const string LatestReleaseApiUrl = "https://api.github.com/repos/TheD0ubleC/OpenFinger/releases/latest";
-    public const string ReleasePageUrl = "https://github.com/TheD0ubleC/OpenFinger/releases";
+    public const string LatestReleaseApiUrl = "https://api.github.com/repos/ygczqx/OpenFinger/releases/latest";
+    public const string ReleasePageUrl = "https://github.com/ygczqx/OpenFinger/releases";
 
     private static readonly HttpClient HttpClient = CreateHttpClient();
 

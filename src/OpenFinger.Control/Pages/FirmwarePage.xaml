@@ -14,30 +14,66 @@
             <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
                 <StackPanel>
                     <TextBlock Text="刷写设置" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,16" />
-                    <Grid>
+
+                    <Grid Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="110" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="刷写串口" Foreground="{DynamicResource BrushSubText}" VerticalAlignment="Center" />
-                        <ComboBox Grid.Column="1"
+                        <ComboBox x:Name="PortComboBox"
+                                  Grid.Column="1"
                                   Style="{StaticResource SelectInputStyle}"
                                   ItemsSource="{Binding FirmwarePorts}"
-                                  DisplayMemberPath="Label"
                                   SelectedValuePath="Value"
-                                  SelectedValue="{Binding FirmwarePort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                  SelectedValue="{Binding FirmwarePort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                            <!--
+                                切换行必须是"会自己吃掉鼠标事件"的真实控件：
+                                ComboBoxItem 一旦收到抬起的鼠标就会选中自己并关闭弹层，
+                                只有在内层处理掉 MouseLeftButton(Up) 才能既切换又不关弹层。
+                            -->
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsModeSwitch}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <Border Background="Transparent"
+                                                Padding="0,2"
+                                                Cursor="Hand"
+                                                MouseLeftButtonDown="OnPortModeSwitchMouseDown"
+                                                MouseLeftButtonUp="OnPortModeSwitchMouseUp">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsModeSwitch}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding Label}"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
                     </Grid>
-                    <TextBlock Margin="110,8,0,0"
-                                Text="最近 30 秒内新接入的串口会标注接入时间；如果没有自动出现，可以手动刷新。"
+                    <TextBlock Margin="110,0,0,16"
+                                Text="默认只显示ESP相关串口，点击下拉列表选项可显示全部串口。最近30秒内新接入的串口会标注接入时间。"
                                 Foreground="{DynamicResource BrushSubText}"
                                 FontSize="12.5"
                                 TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
-                <StackPanel>
-                    <TextBlock Text="刷写内容" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,16" />
 
                     <Grid Margin="0,0,0,12">
                         <Grid.ColumnDefinitions>
@@ -68,20 +104,6 @@
                                   SelectionChanged="OnFirmwarePackageChanged" />
                     </Grid>
 
-                    <Grid Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="110" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="回报率" Foreground="{DynamicResource BrushSubText}" VerticalAlignment="Center" />
-                        <ComboBox Grid.Column="1"
-                                  Style="{StaticResource SelectInputStyle}"
-                                  ItemsSource="{Binding FirmwareReportRateOptions}"
-                                  DisplayMemberPath="Label"
-                                  SelectedValuePath="Value"
-                                  SelectedValue="{Binding FirmwareReportRateHz, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                    </Grid>
-
                     <controls:LabeledReadonlyField x:Name="CurrentFirmwareField" Label="当前固件" Value="未识别" />
 
                     <Border Background="{DynamicResource BrushInputReadonly}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,4,0,0">
@@ -94,13 +116,94 @@
                 </StackPanel>
             </Border>
 
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-                <Button x:Name="StartFlashButton" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,12,0" Content="开始刷写" Click="OnStartFlashClick" />
-                <Button x:Name="RefreshCatalogButton" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0" Content="刷新固件包" Click="OnRefreshCatalogClick" />
-                <Button x:Name="RefreshPortsButton" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0" Content="刷新串口" Click="OnRefreshPortsClick" />
-                <Button x:Name="ReverifyButton" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0" Content="重新验证" Click="OnReverifyClick" />
-                <Button x:Name="ClearLogButton" Style="{StaticResource SecondaryButtonStyle}" Content="清空日志" Click="OnClearLogClick" />
-            </StackPanel>
+            <Border x:Name="PinConfigCard" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
+                <StackPanel>
+                    <!-- 模式切换 + 该模式的频率/操作按钮，都放在同一行 -->
+                    <Grid Margin="0,0,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button x:Name="PotModeButton"
+                                Grid.Column="0"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                MinWidth="120"
+                                Height="34"
+                                Padding="16,0"
+                                Content="POT引脚配置"
+                                ToolTip="切换到电位器固件配置"
+                                Click="OnPotModeClick" />
+                        <Button x:Name="ImuModeButton"
+                                Grid.Column="1"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                MinWidth="120"
+                                Height="34"
+                                Margin="10,0,0,0"
+                                Padding="16,0"
+                                Content="IMU引脚配置"
+                                ToolTip="切换到 IMU 固件配置"
+                                Click="OnImuModeClick" />
+
+                        <TextBlock Grid.Column="3"
+                                   Text="回报率"
+                                   Foreground="{DynamicResource BrushSubText}"
+                                   FontSize="12.5"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+
+                        <!-- POT 用 report_hz（30/60/90/120），IMU 用 imu_hz（50/100），按模式二选一 -->
+                        <ComboBox x:Name="PotRateComboBox"
+                                  Grid.Column="4"
+                                  Style="{StaticResource SelectInputStyle}"
+                                  Width="120"
+                                  Height="34"
+                                  Padding="10,0,24,0"
+                                  ItemsSource="{Binding FirmwareReportRateOptions}"
+                                  DisplayMemberPath="Label"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding FirmwareReportRateHz, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <ComboBox x:Name="ImuRateComboBox"
+                                  Grid.Column="4"
+                                  Style="{StaticResource SelectInputStyle}"
+                                  Width="120"
+                                  Height="34"
+                                  Padding="10,0,24,0"
+                                  Visibility="Collapsed"
+                                  ItemsSource="{Binding FirmwareImuHzOptions}"
+                                  DisplayMemberPath="Label"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding FirmwareImuHz, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <Button Grid.Column="5"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                MinWidth="110"
+                                Height="34"
+                                Margin="10,0,0,0"
+                                Padding="16,0"
+                                Content="读取配置"
+                                ToolTip="从串口读取待刷写板子当前的引脚配置"
+                                Click="OnReadPinConfigClick" />
+                        <Button x:Name="ResetDefaultsButton"
+                                Grid.Column="6"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                MinWidth="132"
+                                Height="34"
+                                Margin="10,0,0,0"
+                                Padding="16,0"
+                                Content="恢复推荐"
+                                Click="OnResetDefaultsClick" />
+                    </Grid>
+
+                    <controls:PotPinConfigPanel x:Name="PotPinPanel" />
+                    <controls:ImuPinConfigPanel x:Name="ImuPinPanel" Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
 
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel>

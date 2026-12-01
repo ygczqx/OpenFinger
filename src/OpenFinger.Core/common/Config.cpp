@@ -161,50 +161,71 @@ bool ExtractDouble(const std::string& text, const char* key, double* out_value)
 
 bool ExtractBool(const std::string& text, const char* key, bool* out_value)
 {
-    std::string value;
-    if (!ExtractString(text, key, &value))
+    // 不要走 ExtractString：它找的是"冒号后的下一个引号"，对
+    //   "flag": false,
+    //   "next_key": ...
+    // 这种形式会把 next_key 的名字当成字符串值，导致布尔字段静默保持默认值。
+    // 这里只认紧跟在冒号后的字面量（允许被引号包住）。
+    const std::string needle = std::string("\"") + key + "\"";
+    const std::size_t key_pos = text.find(needle);
+    if (key_pos == std::string::npos)
     {
-        const std::string needle = std::string("\"") + key + "\"";
-        const std::size_t key_pos = text.find(needle);
-        if (key_pos == std::string::npos)
+        return false;
+    }
+
+    const std::size_t colon = text.find(':', key_pos + needle.size());
+    if (colon == std::string::npos)
+    {
+        return false;
+    }
+
+    std::size_t start = colon + 1;
+    while (start < text.size() && std::isspace(static_cast<unsigned char>(text[start])))
+    {
+        ++start;
+    }
+
+    if (start < text.size() && text[start] == '"')
+    {
+        const std::size_t quote_end = text.find('"', start + 1);
+        if (quote_end == std::string::npos)
         {
             return false;
         }
 
-        const std::size_t colon = text.find(':', key_pos + needle.size());
-        if (colon == std::string::npos)
-        {
-            return false;
-        }
-
-        std::size_t start = colon + 1;
-        while (start < text.size() && std::isspace(static_cast<unsigned char>(text[start])))
-        {
-            ++start;
-        }
-
-        if (text.compare(start, 4, "true") == 0)
+        const std::string lowered = ToLowerCopy(text.substr(start + 1, quote_end - start - 1));
+        if (lowered == "true" || lowered == "1")
         {
             *out_value = true;
             return true;
         }
-
-        if (text.compare(start, 5, "false") == 0)
+        if (lowered == "false" || lowered == "0")
         {
             *out_value = false;
             return true;
         }
-
         return false;
     }
 
-    const std::string lowered = ToLowerCopy(value);
-    if (lowered == "true" || lowered == "1")
+    if (text.compare(start, 4, "true") == 0)
     {
         *out_value = true;
         return true;
     }
-    if (lowered == "false" || lowered == "0")
+
+    if (text.compare(start, 5, "false") == 0)
+    {
+        *out_value = false;
+        return true;
+    }
+
+    if (start < text.size() && text[start] == '1')
+    {
+        *out_value = true;
+        return true;
+    }
+
+    if (start < text.size() && text[start] == '0')
     {
         *out_value = false;
         return true;

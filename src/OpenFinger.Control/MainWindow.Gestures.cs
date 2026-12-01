@@ -6,8 +6,20 @@ public partial class MainWindow
 {
     private const int GestureCalibrationRepeatCount = 5;
     private const int GestureCalibrationMinimumValidRepeats = 3;
-    private const int GestureCalibrationSampleDurationMs = 1150;
     private const int GestureCalibrationOpenDurationMs = 1500;
+    private const int GestureCalibrationPollMs = 45;
+
+    // 事件驱动的捏合采样：一次「明显偏离张开基线 → 回到基线」记一次，不按固定时间窗切。
+    private const double GesturePinchEnterFloor = 0.08;
+    private const double GesturePinchEnterSigmaScale = 3.0;
+    private const double GesturePinchExitFloor = 0.04;
+    private const double GesturePinchExitSigmaScale = 1.5;
+    private const double GesturePinchPlateauRatio = 0.60;
+    private const int GesturePinchEnterFrames = 2;
+    private const int GesturePinchExitFrames = 3;
+    private const int GesturePinchMinPlateauFrames = 5;
+    private static readonly TimeSpan GestureCalibrationRepeatLimit = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan GestureCalibrationRoundLimit = TimeSpan.FromSeconds(20);
     private const double GestureCompetitionMargin = 0.035;
     private const double GestureRiseAlpha = 0.42;
     private const double GestureFallAlpha = 0.24;
@@ -59,6 +71,14 @@ public partial class MainWindow
         public double SupportScore { get; init; }
         public double StabilityScore { get; init; }
         public double ConfidenceScore { get; init; }
+    }
+
+    /// <summary>事件驱动采样用的张开基线参照。</summary>
+    private sealed class GesturePinchReference
+    {
+        public required double[] OpenBends { get; init; }
+        public required double EnterThreshold { get; init; }
+        public required double ExitThreshold { get; init; }
     }
 
     private readonly Dictionary<string, Dictionary<string, GestureRuntimeLatchState>> _gestureRuntimeStateBySide = CreateGestureRuntimeState();
@@ -167,37 +187,92 @@ public partial class MainWindow
             return;
         }
 
+        var attemptCount = 0;
+        while (attemptCount < 20)
+        {
+            attemptCount++;
+            var attempt = await RunGestureCalibrationAttemptAsync(
+                dialog, side, comboKey, fingerA, fingerB, pairLabel, handLabel);
+
+            if (attempt != GestureCalibrationAttempt.Failed)
+            {
+                return;
+            }
+
+            // 失败后等用户选：重新校准 / 关闭
+            if (!await dialog.WaitForRetryAsync())
+            {
+                return;
+            }
+
+            dialog.BeginRetry();
+            await Task.Delay(200);
+        }
+    }
+
+    private enum GestureCalibrationAttempt
+    {
+        Success,
+        Failed,
+        Cancelled
+    }
+
+    private async Task<GestureCalibrationAttempt> RunGestureCalibrationAttemptAsync(
+        GestureCalibrationDialog dialog,
+        string side,
+        string comboKey,
+        int fingerA,
+        int fingerB,
+        string pairLabel,
+        string handLabel)
+    {
         var openSamples = await CollectGestureBendSamplesAsync(
             dialog,
             side,
-            null,
-            "请自然张开整只手，保持稳定。接下来会针对这一组合连续记录 5 次明显捏合。",
+            "请自然张开整只手，保持稳定。接下来按提示连续做 5 次：捏合 → 完全张开。",
             GestureCalibrationOpenDurationMs);
         if (dialog.IsCancellationRequested)
         {
             SetPinnedStatusLine("已取消手势校准。", 3);
-            return;
+            return GestureCalibrationAttempt.Cancelled;
         }
 
         if (openSamples.Count < 8)
         {
             dialog.ShowFailure("没有收集到足够的张开数据。先确认设备在线，再重试一次。");
             SetPinnedStatusLine("手势校准失败：张开阶段没有拿到稳定数据。", 5);
-            return;
+            return GestureCalibrationAttempt.Failed;
         }
 
-        var pinchRepeats = await CollectGestureRepeatAggregatesAsync(dialog, side, fingerA, fingerB, pairLabel);
+        var reference = BuildGesturePinchReference(openSamples, fingerA, fingerB);
+        var (pinchRepeats, weakCycles) = await CollectGestureRepeatAggregatesAsync(
+            dialog,
+            side,
+            fingerA,
+            fingerB,
+            pairLabel,
+            reference);
         if (dialog.IsCancellationRequested)
         {
             SetPinnedStatusLine("已取消手势校准。", 3);
-            return;
+            return GestureCalibrationAttempt.Cancelled;
+        }
+
+        if (pinchRepeats.Count < GestureCalibrationRepeatCount)
+        {
+            var reason = weakCycles > 0
+                ? $"只完成 {pinchRepeats.Count} / {GestureCalibrationRepeatCount} 次有效捏合，其中 {weakCycles} 次幅度不够。请把 {pairLabel} 捏到底再完全张开。"
+                : $"20 秒内只完成 {pinchRepeats.Count} / {GestureCalibrationRepeatCount} 次捏合。请按提示连续捏合，每次都回到张开位置。";
+            dialog.ShowFailure(reason);
+            SetPinnedStatusLine($"手势校准失败：只完成 {pinchRepeats.Count} / {GestureCalibrationRepeatCount} 次捏合。", 5);
+            return GestureCalibrationAttempt.Failed;
         }
 
         if (!TryCreateGestureCalibration(fingerA, fingerB, openSamples, pinchRepeats, out var calibration, out var failureReason))
         {
             dialog.ShowFailure(failureReason);
             SetPinnedStatusLine($"手势校准失败：{failureReason}", 5);
-            return;
+            return GestureCalibrationAttempt.Failed;
         }
 
         var binding = GetGestureBinding(side, comboKey);
@@ -207,12 +282,12 @@ public partial class MainWindow
         RefreshUiFromState();
         dialog.ShowSuccess($"已完成 5 次校准：主触发 {binding.Calibration.TriggerThreshold:0.00} / 释放 {binding.Calibration.ReleaseThreshold:0.00}");
         SetPinnedStatusLine($"{handLabel}{pairLabel}手势已校准。", 5);
+        return GestureCalibrationAttempt.Success;
     }
 
     private async Task<List<GestureBendObservation>> CollectGestureBendSamplesAsync(
         GestureCalibrationDialog dialog,
         string side,
-        (int A, int B)? pair,
         string message,
         int durationMs)
     {
@@ -227,52 +302,182 @@ public partial class MainWindow
             }
 
             var bends = TryBuildGestureCalibrationBends(side);
-            var previewScore = pair is { } requested && bends is not null
-                ? ComputePrimaryPreviewScore(Clamp01(GetBend(bends, requested.A)), Clamp01(GetBend(bends, requested.B)))
-                : 0.0;
-            dialog.UpdateSamplingProgress((int)Math.Clamp(durationMs - deadline.ElapsedMilliseconds, 0, durationMs), previewScore, bends is not null);
+            dialog.UpdateSamplingProgress((int)Math.Clamp(durationMs - deadline.ElapsedMilliseconds, 0, durationMs), bends is not null);
             if (bends is not null)
             {
                 samples.Add(new GestureBendObservation { Bends = bends.ToArray() });
             }
 
-            await Task.Delay(45);
+            await Task.Delay(GestureCalibrationPollMs);
         }
 
         return samples;
     }
 
-    private async Task<List<GestureRepeatAggregate>> CollectGestureRepeatAggregatesAsync(
+    /// <summary>
+    /// 事件驱动地收集 5 次捏合：每次由「明显偏离张开基线」开始，由「回落到基线」结束。
+    /// 单次最多 3 秒（用户捏住不放时按平台段收尾），整轮最多 20 秒。
+    /// 掉线期间不计时，避免丢包把已经完成的次数作废。
+    /// </summary>
+    private async Task<(List<GestureRepeatAggregate> Repeats, int WeakCycles)> CollectGestureRepeatAggregatesAsync(
         GestureCalibrationDialog dialog,
         string side,
         int fingerA,
         int fingerB,
-        string pairLabel)
+        string pairLabel,
+        GesturePinchReference reference)
     {
         var repeats = new List<GestureRepeatAggregate>();
-        for (var repeatIndex = 0; repeatIndex < GestureCalibrationRepeatCount; repeatIndex++)
-        {
-            var repeatSamples = await CollectGestureBendSamplesAsync(
-                dialog,
-                side,
-                (fingerA, fingerB),
-                $"第 {repeatIndex + 1} / {GestureCalibrationRepeatCount} 次：请保持 {pairLabel} 明显捏合。",
-                GestureCalibrationSampleDurationMs);
-            if (dialog.IsCancellationRequested)
-            {
-                break;
-            }
+        var weakCycles = 0;
+        var cycle = new List<GestureBendObservation>();
+        var holding = false;
+        var aboveFrames = 0;
+        var belowFrames = 0;
+        var roundMs = 0;
+        var cycleMs = 0;
 
-            if (repeatSamples.Count < 8)
+        dialog.ShowRepeatTracking(pairLabel, GestureCalibrationRepeatCount, 0);
+
+        while (repeats.Count < GestureCalibrationRepeatCount
+               && roundMs < GestureCalibrationRoundLimit.TotalMilliseconds
+               && !dialog.IsCancellationRequested)
+        {
+            var bends = TryBuildGestureCalibrationBends(side);
+            if (bends is null)
             {
+                dialog.UpdateRepeatTracking(repeats.Count, GestureCalibrationRepeatCount, holding ? "保持捏合" : "请张开手掌", 0, false);
+                await Task.Delay(GestureCalibrationPollMs);
                 continue;
             }
 
-            repeats.Add(BuildGestureRepeatAggregate(fingerA, fingerB, repeatSamples));
-            await Task.Delay(120);
+            roundMs += GestureCalibrationPollMs;
+            var deviation = JointDeviation(bends, reference, fingerA, fingerB);
+
+            if (!holding)
+            {
+                aboveFrames = deviation >= reference.EnterThreshold ? aboveFrames + 1 : 0;
+                if (aboveFrames >= GesturePinchEnterFrames)
+                {
+                    holding = true;
+                    cycle.Clear();
+                    cycleMs = 0;
+                    belowFrames = 0;
+                }
+            }
+
+            if (holding)
+            {
+                cycleMs += GestureCalibrationPollMs;
+                cycle.Add(new GestureBendObservation { Bends = bends.ToArray() });
+                belowFrames = deviation <= reference.ExitThreshold ? belowFrames + 1 : 0;
+
+                // 回到基线，或者捏住不放超过单次上限，都算这一次结束。
+                if (belowFrames >= GesturePinchExitFrames || cycleMs >= GestureCalibrationRepeatLimit.TotalMilliseconds)
+                {
+                    var aggregate = TryBuildGestureRepeatAggregate(fingerA, fingerB, cycle, reference, out var weak);
+                    if (aggregate is not null)
+                    {
+                        repeats.Add(aggregate);
+                    }
+                    else if (weak)
+                    {
+                        weakCycles++;
+                    }
+
+                    holding = false;
+                    aboveFrames = 0;
+                    belowFrames = 0;
+                    cycleMs = 0;
+                    cycle.Clear();
+                }
+            }
+
+            dialog.UpdateRepeatTracking(
+                repeats.Count,
+                GestureCalibrationRepeatCount,
+                holding ? "保持捏合" : "请张开手掌",
+                Math.Max(0, deviation),
+                true);
+
+            await Task.Delay(GestureCalibrationPollMs);
         }
 
-        return repeats;
+        return (repeats, weakCycles);
+    }
+
+    /// <summary>
+    /// 从一次完整周期里取「平台段」做聚合：只保留偏离达到峰值 60% 的帧，
+    /// 这样上升/下降斜坡不会把中位数拉低。峰值太小或平台太短的一次直接作废。
+    /// </summary>
+    private static GestureRepeatAggregate? TryBuildGestureRepeatAggregate(
+        int fingerA,
+        int fingerB,
+        IReadOnlyList<GestureBendObservation> cycle,
+        GesturePinchReference reference,
+        out bool weak)
+    {
+        weak = false;
+        var peak = 0.0;
+        foreach (var observation in cycle)
+        {
+            peak = Math.Max(peak, JointDeviation(observation.Bends, reference, fingerA, fingerB));
+        }
+
+        if (cycle.Count == 0 || peak < reference.EnterThreshold * 2.0)
+        {
+            weak = true;
+            return null;
+        }
+
+        var plateauThreshold = peak * GesturePinchPlateauRatio;
+        var plateau = cycle
+            .Where(item => JointDeviation(item.Bends, reference, fingerA, fingerB) >= plateauThreshold)
+            .ToList();
+        if (plateau.Count < GesturePinchMinPlateauFrames)
+        {
+            weak = true;
+            return null;
+        }
+
+        return BuildGestureRepeatAggregate(fingerA, fingerB, plateau);
+    }
+
+    /// <summary>
+    /// 张开基线 + 两次采样噪声推出的进入/退出阈值。用 σ 而不是写死数值，
+    /// 传感器噪声大或手抖得厉害时阈值会自动抬高。
+    /// </summary>
+    private static GesturePinchReference BuildGesturePinchReference(
+        IReadOnlyList<GestureBendObservation> openSamples,
+        int fingerA,
+        int fingerB)
+    {
+        var openBends = new double[5];
+        for (var finger = 0; finger < openBends.Length; finger++)
+        {
+            openBends[finger] = Median(openSamples.Select(item => GetBend(item.Bends, finger)).ToArray());
+        }
+
+        var sigmaA = StandardDeviation(openSamples.Select(item => GetBend(item.Bends, fingerA)).ToArray());
+        var sigmaB = StandardDeviation(openSamples.Select(item => GetBend(item.Bends, fingerB)).ToArray());
+        var sigma = Math.Max(sigmaA, sigmaB);
+        var enter = Math.Max(GesturePinchEnterFloor, sigma * GesturePinchEnterSigmaScale);
+        var exit = Math.Max(GesturePinchExitFloor, sigma * GesturePinchExitSigmaScale);
+        return new GesturePinchReference
+        {
+            OpenBends = openBends,
+            EnterThreshold = enter,
+            ExitThreshold = Math.Min(exit, enter * 0.6)
+        };
+    }
+
+    /// <summary>
+    /// 两根目标手指相对张开基线的联合偏离，取较小值：只动一根手指不算捏合。
+    /// </summary>
+    private static double JointDeviation(IReadOnlyList<double> bends, GesturePinchReference reference, int fingerA, int fingerB)
+    {
+        var deviationA = GetBend(bends, fingerA) - GetBend(reference.OpenBends, fingerA);
+        var deviationB = GetBend(bends, fingerB) - GetBend(reference.OpenBends, fingerB);
+        return Math.Min(deviationA, deviationB);
     }
 
     private static GestureRepeatAggregate BuildGestureRepeatAggregate(

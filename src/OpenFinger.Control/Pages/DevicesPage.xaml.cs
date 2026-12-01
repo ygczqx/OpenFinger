@@ -127,13 +127,25 @@ public partial class DevicesPage : UserControl
             return;
         }
 
-        // 去掉"必须有键盘焦点/下拉展开"的守卫：原来在鼠标点选、焦点跑到弹层上的瞬间
-        // 会被判定为不满足条件而直接 return，导致选了新角色却从没保存过。
+        // 保留"不依赖键盘焦点/下拉展开"的行为：鼠标点选时焦点会跑到弹层上，
+        // 用旧的焦点守卫会让"选了新角色却从没保存过"。
         var device = ResolveDevice(sender);
-        MainWindow.DebugLog("role", $"OnDeviceRoleChanged: comboBox.SelectedValue={comboBox.SelectedValue}, device={(device?.DisplayName ?? "<null>")}, device.Role={device?.Role}");
-        if (device is not null)
+        if (device is null)
         {
-            owner.NotifyRoleEdited(device);
+            return;
         }
+
+        var selectedRole = comboBox.SelectedValue as string ?? string.Empty;
+        MainWindow.DebugLog("role", $"OnDeviceRoleChanged: comboBox.SelectedValue={selectedRole}, device={device.DisplayName}, device.Role={device.Role}");
+
+        // 值没变就是刷新时控件补发的事件，不是用户操作：不提交，只在过程记录里留一行。
+        if (string.Equals(selectedRole, device.Role, StringComparison.OrdinalIgnoreCase))
+        {
+            MainWindow.DebugLog("role", "  角色未变化，跳过提交（刷新回写导致的事件）");
+            owner.AppendFriendlyFirmwareLine("提交引脚配置与设备配置相同。");
+            return;
+        }
+
+        owner.NotifyRoleEdited(device);
     }
 }

@@ -80,6 +80,10 @@ public partial class HandCalibrationDialog : Window
         InitializeComponent();
         _fingers = fingers;
 
+        // 窗口按内容需要的尺寸设计（约 760x780），但必须夹在屏幕工作区内，
+        // 否则在 768/900 高度的屏幕上底部按钮会被切掉。
+        FitToWorkArea();
+
         foreach (var pair in handConfig.Fingers.Where(item =>
                      item.Value.Enabled
                      && fingers.Any(finger => string.Equals(finger.Name, item.Key, StringComparison.OrdinalIgnoreCase) && finger.Active)))
@@ -109,6 +113,25 @@ public partial class HandCalibrationDialog : Window
         // 从而把界面文案切到对应模式。
         QuickModeToggle.IsChecked = true;
         UpdateModeDescription();
+    }
+
+    private void FitToWorkArea()
+    {
+        var work = SystemParameters.WorkArea;
+        var maxWidth = Math.Max(MinWidth, work.Width - 40);
+        var maxHeight = Math.Max(MinHeight, work.Height - 40);
+        MaxWidth = maxWidth;
+        MaxHeight = maxHeight;
+
+        if (double.IsNaN(Width) || Width > maxWidth)
+        {
+            Width = maxWidth;
+        }
+
+        if (double.IsNaN(Height) || Height > maxHeight)
+        {
+            Height = maxHeight;
+        }
     }
 
     private void OnQuickModeChanged(object sender, RoutedEventArgs e)

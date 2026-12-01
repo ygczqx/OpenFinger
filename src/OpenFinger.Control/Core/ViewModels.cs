@@ -14,10 +14,17 @@ public sealed class FirmwarePinOption
     public string Label { get; init; } = string.Empty;
 }
 
-public sealed class FirmwarePortOption
+public sealed class FirmwarePortOption : ObservableObject
 {
+    private string _label = string.Empty;
+
     public string Value { get; init; } = string.Empty;
-    public string Label { get; set; } = string.Empty;
+
+    /// <summary>下拉里显示的文字。切换项的文案会原地更新，所以需要通知界面。</summary>
+    public string Label { get => _label; set => SetProperty(ref _label, value); }
+
+    /// <summary>下拉列表底部的「手动选择 / 自动选择」切换项，不是真实串口。</summary>
+    public bool IsModeSwitch { get; init; }
 }
 
 public sealed class FirmwarePackageVm
@@ -52,6 +59,7 @@ public sealed class MainVm : ObservableObject
     private string _serviceLog = string.Empty;
     private string _firmwareTarget = FirmwareTargetCatalog.Esp32C3;
     private string _firmwarePort = string.Empty;
+    private bool _firmwarePortShowAll;
     private string _firmwareCatalogStatus = "等待检查固件包";
     private string _firmwareOutput = string.Empty;
     private string _firmwareFriendlyOutput = string.Empty;
@@ -81,6 +89,8 @@ public sealed class MainVm : ObservableObject
     public JoystickRuntimeVm RightJoystick { get; } = new();
     public ObservableCollection<FirmwareModeOption> FirmwareTargetOptions { get; } = new();
     public ObservableCollection<FirmwareModeOption> FirmwareReportRateOptions { get; } = new();
+    /// <summary>IMU 固件的采样/上报频率候选（固件只接受 50 / 100），与 POT 的回报率分开。</summary>
+    public ObservableCollection<FirmwareModeOption> FirmwareImuHzOptions { get; } = new();
     public ObservableCollection<FirmwarePinOption> FirmwareAdcPinOptions { get; } = new();
     public ObservableCollection<FirmwarePinOption> FirmwareSwitchPinOptions { get; } = new();
     public ObservableCollection<FirmwarePinOption> FirmwareOptionalAdcPinOptions { get; } = new();
@@ -118,6 +128,9 @@ public sealed class MainVm : ObservableObject
     public string ServiceLog { get => _serviceLog; set => SetProperty(ref _serviceLog, value); }
     public string FirmwareTarget { get => _firmwareTarget; set => SetProperty(ref _firmwareTarget, FirmwareTargetCatalog.NormalizeTarget(value)); }
     public string FirmwarePort { get => _firmwarePort; set => SetProperty(ref _firmwarePort, value); }
+
+    /// <summary>true = 下拉显示全部串口（手动选择）；false = 只显示 ESP 相关串口（自动选择，默认）。</summary>
+    public bool FirmwarePortShowAll { get => _firmwarePortShowAll; set => SetProperty(ref _firmwarePortShowAll, value); }
     public string FirmwareCatalogStatus { get => _firmwareCatalogStatus; set => SetProperty(ref _firmwareCatalogStatus, value); }
     public string FirmwareOutput { get => _firmwareOutput; set => SetProperty(ref _firmwareOutput, value); }
     public string FirmwareFriendlyOutput { get => _firmwareFriendlyOutput; set => SetProperty(ref _firmwareFriendlyOutput, value); }
@@ -149,8 +162,12 @@ public sealed class MainVm : ObservableObject
     // IMU 固件刷写参数
     public int FirmwareImuSda { get; set; } = 6;
     public int FirmwareImuScl { get; set; } = 11;
-    public int FirmwareImuHz { get; set; } = 100;
+    private int _firmwareImuHz = 100;
+    /// <summary>IMU 固件采样/上报频率。必须是通知属性，否则「读取配置」回填后下拉框不刷新。</summary>
+    public int FirmwareImuHz { get => _firmwareImuHz; set => SetProperty(ref _firmwareImuHz, value); }
     public string FirmwareImuMap { get; set; } = "x,y,z";
+    /// <summary>6 颗各自的轴向映射（竖线分隔），IMU 设置对话框读写用。</summary>
+    public string FirmwareImuMapList { get; set; } = "x,y,z|x,y,z|x,y,z|x,y,z|x,y,z|x,y,z";
     public string FirmwareImuSdaList { get; set; } = "-1,-1,-1,-1,-1,-1";
     public string FirmwareImuSclList { get; set; } = "-1,-1,-1,-1,-1,-1";
     public bool ProMode { get => _proMode; set => SetProperty(ref _proMode, value); }

@@ -17,7 +17,6 @@ namespace OpenFinger.Control.Pages;
 public partial class PreviewPage : UserControl
 {
     private static readonly TimeSpan PoseInterval = TimeSpan.FromMilliseconds(33);
-    private static readonly TimeSpan LiveDataTimeout = TimeSpan.FromSeconds(1);
 
     private readonly Model3DGroup _sceneRoot = new();
     private readonly PerspectiveCamera _camera = new()
@@ -29,6 +28,7 @@ public partial class PreviewPage : UserControl
     private readonly List<SkinnedGlove> _gloves = new();
     private readonly List<Transform3D> _gloveTransforms = new();
     private readonly float[] _liveCurls = new float[5];
+    private readonly float[] _liveSplays = new float[5];
 
     private readonly List<SkeletonVisual> _skeletons = new();
 
@@ -36,7 +36,10 @@ public partial class PreviewPage : UserControl
     private SkinnedGlove? _rightGlove;
     private DateTime _lastPoseUtc = DateTime.MinValue;
     private DateTime _lastLiveUpdateUtc = DateTime.MinValue;
-    private bool _suppressSliderEvent;
+    // 固件形态：POT（电位器）/ IMU；预览是否采集（由页面可见性驱动）
+    private bool _imuMode;
+    private bool _previewEnabled;
+    private bool _skeletonVisible;
 
     private static readonly string CameraSettingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -62,24 +65,39 @@ public partial class PreviewPage : UserControl
         SizeChanged += (_, _) => UpdateCamera();
 
         LoadCameraSettings();
-
-        if (CurlSlider is not null)
-        {
-            CurlSlider.Value = 0;
-        }
+        UpdateModeButtons();
     }
 
-    /// <summary>主窗口每帧调用：把实时弯曲量应用到右手手套模型。</summary>
-    public void UpdateHand(IReadOnlyList<FingerRuntimeVm>? fingers)
+    /// <summary>
+    /// 主窗口每帧调用：把实时弯曲量应用到右手手套模型。
+    /// imuCurls / imuSplays 非空时优先使用（IMU 固件不发 OFADC，FingerRuntimeVm.Bend 恒为 0）。
+    /// </summary>
+    public void UpdateHand(
+        IReadOnlyList<FingerRuntimeVm>? fingers,
+        IReadOnlyList<double>? imuCurls = null,
+        IReadOnlyList<double>? imuSplays = null)
     {
-        if (!_built || _rightGlove is null || fingers is null || fingers.Count < 5)
+        var gate = $"built={_built} glove={(_rightGlove is null ? "null" : "ok")} "
+                   + $"preview={_previewEnabled} imuMode={_imuMode} "
+                   + $"imuCurls={(imuCurls is null ? "null" : string.Join("/", imuCurls.Select(v => v.ToString("F3"))))} "
+                   + $"imuSplays={(imuSplays is null ? "null" : string.Join("/", imuSplays.Select(v => v.ToString("F2"))))}";
+
+        if (!_built || _rightGlove is null)
         {
+            LogThrottled($"SKIP {gate}");
             return;
         }
 
-        // 默认显示驱动张开姿态的"伸直"手型；勾选后才跟随实时弯曲
-        if (FollowLiveToggle is null || FollowLiveToggle.IsChecked != true)
+        if (fingers is null && imuCurls is null)
         {
+            LogThrottled($"SKIP(no data) {gate}");
+            return;
+        }
+
+        // 离开预览页时停止采集：手指保持不动
+        if (!_previewEnabled)
+        {
+            LogThrottled($"SKIP(preview off) {gate}");
             return;
         }
 
@@ -92,28 +110,149 @@ public partial class PreviewPage : UserControl
         _lastPoseUtc = now;
         _lastLiveUpdateUtc = now;
 
-        for (var i = 0; i < 5 && i < fingers.Count; i++)
+        for (var i = 0; i < 5; i++)
         {
-            _liveCurls[i] = (float)Math.Clamp(fingers[i].Bend, 0, 1);
+            float value;
+            if (_imuMode)
+            {
+                // IMU 模式只认 IMU 的 curl：没有数据就是 0（伸直），
+                // 绝不回落到 FingerRuntimeVm.Bend —— 那是电位器数据，
+                // 否则 IMU 模式下弯 POT 设备的手指，模型也会跟着动。
+                value = (imuCurls is not null && i < imuCurls.Count)
+                    ? (float)Math.Clamp(imuCurls[i], 0.0, 1.0)
+                    : 0f;
+            }
+            else if (fingers is not null && i < fingers.Count)
+            {
+                value = (float)Math.Clamp(fingers[i].Bend, 0, 1);
+            }
+            else
+            {
+                value = 0f;
+            }
+
+            _liveCurls[i] = value;
+
+            // 左右张开：只有 IMU 才有这个通道（电位器手套没有），
+            // 所以其它模式一律置 0，避免残留上一次的值。
+            _liveSplays[i] = (_imuMode && imuSplays is not null && i < imuSplays.Count)
+                ? (float)Math.Clamp(imuSplays[i], -1.0, 1.0)
+                : 0f;
         }
 
-        _rightGlove.ApplyPose(_liveCurls);
+        _rightGlove.ApplyPose(_liveCurls, _liveSplays);
         UpdateSkeletons();
 
-        // 滑杆只做显示，避免和实时数据打架
-        _suppressSliderEvent = true;
+        LogThrottled(
+            $"APPLIED curls={string.Join("/", _liveCurls.Select(v => v.ToString("F3")))} "
+            + $"splays={string.Join("/", _liveSplays.Select(v => v.ToString("F2")))} {gate}");
+    }
+
+    private DateTime _lastLogUtc = DateTime.MinValue;
+    private string _lastLogKey = string.Empty;
+
+    /// <summary>节流的诊断日志；状态变化时立刻写一条，稳定时每 2 秒一条。</summary>
+    private void LogThrottled(string message)
+    {
+        var now = DateTime.UtcNow;
+        if (message == _lastLogKey && (now - _lastLogUtc).TotalSeconds < 2.0)
+        {
+            return;
+        }
+
+        _lastLogUtc = now;
+        _lastLogKey = message;
+        DebugLog(message);
+    }
+
+    /// <summary>预览页诊断日志：写 %LOCALAPPDATA%\OpenFinger\preview_debug.log。</summary>
+    private static void DebugLog(string message)
+    {
         try
         {
-            var average = _liveCurls.Average();
-            CurlSlider.Value = average;
-            if (CurlText is not null)
+            var path = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "OpenFinger",
+                "preview_debug.log");
+            File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnPotModeClick(object sender, RoutedEventArgs e)
+    {
+        _imuMode = false;
+        UpdateModeButtons();
+    }
+
+    private void OnImuModeClick(object sender, RoutedEventArgs e)
+    {
+        _imuMode = true;
+        UpdateModeButtons();
+    }
+
+    private void OnSkeletonToggleClick(object sender, RoutedEventArgs e)
+    {
+        SkeletonVisible = !SkeletonVisible;
+        UpdateModeButtons();
+    }
+
+    /// <summary>页面进入/离开时由主窗口调用：进入即开始预览，离开即停止。</summary>
+    public void SetActive(bool active)
+    {
+        _previewEnabled = active;
+        UpdateModeButtons();
+    }
+
+    /// <summary>骨架显示开关（按钮形式，打开时高亮）。</summary>
+    public bool SkeletonVisible
+    {
+        get => _skeletonVisible;
+        set
+        {
+            _skeletonVisible = value;
+            ApplySkeletonVisibility();
+        }
+    }
+
+    private void ApplySkeletonVisibility()
+    {
+        foreach (var skeleton in _skeletons)
+        {
+            skeleton.Group.Transform = _skeletonVisible
+                ? Transform3D.Identity
+                : new ScaleTransform3D(0, 0, 0);
+            // 骨架模式下隐藏蒙皮网格，只看骨骼点
+            if (skeleton.Body is not null)
             {
-                CurlText.Text = $"{average * 100:0}%";
+                skeleton.Body.Transform = _skeletonVisible ? new ScaleTransform3D(0, 0, 0) : null;
             }
         }
-        finally
+    }
+
+    /// <summary>用高亮样式表示"当前生效"的按钮。</summary>
+    private void SetButtonActive(Button? button, bool active)
+    {
+        if (button is null)
         {
-            _suppressSliderEvent = false;
+            return;
+        }
+
+        button.Style = (Style)FindResource(active ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+    }
+
+    private void UpdateModeButtons()
+    {
+        SetButtonActive(PotModeButton, !_imuMode);
+        SetButtonActive(ImuModeButton, _imuMode);
+        SetButtonActive(SkeletonToggleButton, _skeletonVisible);
+
+        if (StatusText is not null && !string.IsNullOrWhiteSpace(StatusText.Text))
+        {
+            var stateText = _previewEnabled ? "采集中" : "已暂停";
+            StatusText.Text = $"{(_imuMode ? "IMU" : "POT")} · {stateText}";
         }
     }
 
@@ -168,16 +307,6 @@ public partial class PreviewPage : UserControl
 
         HandViewport.Children.Add(new ModelVisual3D { Content = _sceneRoot });
 
-        if (CurlSlider is not null)
-        {
-            CurlSlider.Value = 0;
-        }
-
-        if (CurlText is not null)
-        {
-            CurlText.Text = "0%";
-        }
-
         FitCameraToHands();
         SaveCameraSettings();
 
@@ -195,25 +324,6 @@ public partial class PreviewPage : UserControl
         public List<TranslateTransform3D> Transforms { get; } = new();
         public SkinnedGlove? Glove { get; init; }
         public GeometryModel3D? Body { get; init; }
-    }
-
-    private void OnSkeletonToggleChanged(object sender, RoutedEventArgs e)
-    {
-        var visible = SkeletonToggle.IsChecked == true;
-        foreach (var skeleton in _skeletons)
-        {
-            skeleton.Group.Transform = visible ? Transform3D.Identity : new ScaleTransform3D(0, 0, 0);
-            // 骨架模式下隐藏蒙皮网格，只看骨骼点
-            if (skeleton.Body is not null)
-            {
-                skeleton.Body.Transform = visible ? new ScaleTransform3D(0, 0, 0) : null;
-            }
-        }
-
-        if (visible)
-        {
-            UpdateSkeletons();
-        }
     }
 
     private void UpdateSkeletons()
@@ -234,55 +344,6 @@ public partial class PreviewPage : UserControl
                 skeleton.Transforms[bone].OffsetZ = m[2, 3];
             }
         }
-    }
-
-    private void OnSaveScreenshotClick(object sender, RoutedEventArgs e)
-    {
-        var dialog = new Microsoft.Win32.SaveFileDialog
-        {
-            Filter = "PNG 图片|*.png",
-            FileName = $"openfinger-preview-{DateTime.Now:yyyyMMdd-HHmmss}.png",
-        };
-
-        if (dialog.ShowDialog() != true)
-        {
-            return;
-        }
-
-        try
-        {
-            SavePreviewImage(dialog.FileName);
-            StatusText.Text = $"截图已保存：{dialog.FileName}";
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = $"截图保存失败：{ex.Message}";
-        }
-    }
-
-    private void SavePreviewImage(string path)
-    {
-        var dpi = 2.0;
-        var width = Math.Max(1, (int)(HandHost.ActualWidth * dpi));
-        var height = Math.Max(1, (int)(HandHost.ActualHeight * dpi));
-
-        var visual = new DrawingVisual();
-        using (var context = visual.RenderOpen())
-        {
-            context.DrawRectangle(
-                new SolidColorBrush(Color.FromRgb(0x12, 0x14, 0x18)),
-                null,
-                new Rect(0, 0, HandHost.ActualWidth, HandHost.ActualHeight));
-            context.DrawRectangle(new VisualBrush(HandHost), null, new Rect(0, 0, HandHost.ActualWidth, HandHost.ActualHeight));
-        }
-
-        var bitmap = new RenderTargetBitmap(width, height, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
-        bitmap.Render(visual);
-
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var stream = File.Create(path);
-        encoder.Save(stream);
     }
 
     private SkinnedGlove AddGlove(string path, bool right, double offsetX)
@@ -403,24 +464,6 @@ public partial class PreviewPage : UserControl
         UpdateSkeletons();
     }
 
-    private void OnCurlSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (!_built || CurlText is null || _suppressSliderEvent)
-        {
-            return;
-        }
-
-        // 有实时数据时滑杆只显示，不让手动值覆盖
-        if ((DateTime.UtcNow - _lastLiveUpdateUtc) < LiveDataTimeout)
-        {
-            return;
-        }
-
-        var value = (float)Math.Clamp(e.NewValue, 0, 1);
-        CurlText.Text = $"{value * 100:0}%";
-        ApplyManualPose(value);
-    }
-
     private void AddPlaceholderHand(double offsetX)
     {
         var group = new Model3DGroup();
@@ -520,8 +563,7 @@ public partial class PreviewPage : UserControl
     private void UpdateCamera()
     {
         var yaw = _yaw * Math.PI / 180.0;
-        // pitch = 90 时视线与 up 平行，视图矩阵会退化，限制到 89.9
-        var pitch = Math.Clamp(_pitch, -89.9, 89.9) * Math.PI / 180.0;
+        var pitch = _pitch * Math.PI / 180.0;
         var position = new Point3D(
             _target.X + (_distance * Math.Cos(pitch) * Math.Sin(yaw)),
             _target.Y + (_distance * Math.Sin(pitch)),
@@ -529,6 +571,13 @@ public partial class PreviewPage : UserControl
 
         _camera.Position = position;
         _camera.LookDirection = _target - position;
+
+        // pitch 不再限制：用视线方向对 pitch 的偏导数当 up，它与视线恒正交（点积恒为 0），
+        // 越过 ±90°（含俯视/仰视极点）时不会退化成与视线平行，视图矩阵也就不会退化。
+        _camera.UpDirection = new Vector3D(
+            -Math.Sin(pitch) * Math.Sin(yaw),
+            Math.Cos(pitch),
+            -Math.Sin(pitch) * Math.Cos(yaw));
     }
 
     private void OnHandMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -568,13 +617,17 @@ public partial class PreviewPage : UserControl
             var root = System.Text.Json.JsonDocument.Parse(File.ReadAllText(CameraSettingsPath)).RootElement;
             if (root.TryGetProperty("yaw", out var yaw))
             {
-                _yaw = yaw.GetDouble();
+                _yaw = NormalizeYaw(yaw.GetDouble());
             }
             _hasSavedCamera = true;
 
             if (root.TryGetProperty("pitch", out var pitch))
             {
-                _pitch = pitch.GetDouble();
+                var savedPitch = pitch.GetDouble();
+                if (double.IsFinite(savedPitch))
+                {
+                    _pitch = savedPitch;
+                }
             }
 
             if (root.TryGetProperty("distance", out var distance) && distance.GetDouble() > 0)
@@ -619,11 +672,36 @@ public partial class PreviewPage : UserControl
         }
 
         var now = e.GetPosition(HandHost);
-        _yaw += (now.X - _lastMouse.X) * 0.4;
-        _pitch = Math.Clamp(_pitch - ((now.Y - _lastMouse.Y) * 0.4), -85, 85);
+        _yaw = NormalizeYaw(_yaw + ((now.X - _lastMouse.X) * 0.4));
+        // pitch 解除限制：不再夹到 ±85，可以一路转到俯视、仰视、倒过来看
+        _pitch -= (now.Y - _lastMouse.Y) * 0.4;
         _lastMouse = now;
         UpdateCamera();
         UpdateCameraText();
+    }
+
+    /// <summary>
+    /// yaw 超过 ±360 时回到 0 继续累加。360° 与 0° 是同一个朝向，所以归零不会让画面跳变。
+    /// 用循环而不是取模，快速拖动时也能一次修完。
+    /// </summary>
+    private static double NormalizeYaw(double yaw)
+    {
+        if (!double.IsFinite(yaw))
+        {
+            return 0;
+        }
+
+        while (yaw > 360.0)
+        {
+            yaw -= 360.0;
+        }
+
+        while (yaw < -360.0)
+        {
+            yaw += 360.0;
+        }
+
+        return yaw;
     }
 
     private void OnHandMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)

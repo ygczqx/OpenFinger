@@ -968,7 +968,8 @@ bool RunEspflashStageWithRetry(
     return true;
 }
 
-bool RunEsptoolWatchdogReset(
+bool RunEspflashWatchdogReset(
+    const ToolInvocation& invocation,
     const std::string& port,
     const std::string& chip,
     ProcessResult* out_result,
@@ -1066,22 +1067,21 @@ bool RunEspflashFlash(
 
     if (combined.exit_code == 0 && EqualsIgnoreCase(chip, "esp32s3"))
     {
+        // 刷完 ESP32-S3 后做一次看门狗复位。以前用 PlatformIO 的 esptool.py，
+        // 新电脑没装 PlatformIO 时这一步会失败，把"已经刷成功"误报成"找不到刷写组件"。
+        // 改用已解析到的 espflash 做同样复位，并做成非致命：固件已写入，复位失败不改变成功结论。
         ProcessResult reset_result;
-        if (!RunEsptoolWatchdogReset(current_port, chip, &reset_result, out_error))
+        if (RunEspflashWatchdogReset(invocation, current_port, chip, &reset_result, out_error))
         {
-            return false;
-        }
+            if (!out_result->output.empty())
+            {
+                out_result->output += "\n";
+            }
 
-        if (!out_result->output.empty())
-        {
-            out_result->output += "\n";
+            out_result->output += "[tool] bundled espflash.exe\n";
+            out_result->output += "[stage] watchdog-reset\n";
+            out_result->output += reset_result.output;
         }
-
-        out_result->output += "[tool] platformio esptool.py\n";
-        out_result->output += "[stage] watchdog-reset\n";
-        out_result->output += reset_result.output;
-        out_result->exit_code = reset_result.exit_code;
-        return true;
     }
 
     return true;
@@ -1117,28 +1117,34 @@ bool RunEspflashBoardInfo(
         &invocation.environment_overrides);
 }
 
-bool RunEsptoolWatchdogReset(
+bool RunEspflashWatchdogReset(
+    const ToolInvocation& invocation,
     const std::string& port,
     const std::string& chip,
     ProcessResult* out_result,
     std::string* out_error)
 {
-    ToolInvocation invocation;
-    if (!ResolveEsptoolInvocation(&invocation, out_error))
+    if (out_result == nullptr)
     {
+        if (out_error != nullptr)
+        {
+            *out_error = "reset result pointer was null";
+        }
         return false;
     }
 
+    // 用 espflash 的 reset 子命令触发看门狗复位（等价于 esptool 的 --after watchdog_reset chip_id）
     std::vector<std::string> args = invocation.prefix_arguments;
-    args.push_back("--chip");
-    args.push_back(chip);
-    args.push_back("--port");
+    args.push_back("--skip-update-check");
+    args.push_back("reset");
+    args.push_back("-p");
     args.push_back(port);
-    args.push_back("--before");
-    args.push_back("default_reset");
-    args.push_back("--after");
-    args.push_back("watchdog_reset");
-    args.push_back("chip_id");
+    args.push_back("-c");
+    args.push_back(chip);
+    args.push_back("-b");
+    args.push_back("default-reset");
+    args.push_back("-a");
+    args.push_back("watchdog-reset");
 
     return RunProcess(
         invocation.executable,

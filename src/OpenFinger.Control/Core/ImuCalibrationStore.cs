@@ -51,8 +51,15 @@ public sealed class ImuFingerCalibration
 /// <summary>一只手（左/右）的 IMU 校准结果。</summary>
 public sealed class ImuHandCalibration
 {
-    /// <summary>存档格式版本：2 起 curl 用带符号的 pitch，旧版（绝对值）读出来后会被忽略，需要重新校准。</summary>
-    public int Version { get; set; } = 2;
+    /// <summary>
+    /// 存档格式版本。
+    /// 2：curl 用带符号 pitch + 弯曲轴投影。
+    /// 3：修正 SignedAngleDegrees 的 w 符号归一化（旧版会把角度算成 360-θ），
+    ///    并给 FistDeg 加了 20°~150° 的合理性钳制。
+    /// 4：rel 的坐标系改为 conj(hand) ⊗ finger（手背坐标系为基准）。
+    ///    旧版用 hand ⊗ conj(finger)，手掌一转弯曲量就漂 —— 旧数据必须重新校准。
+    /// </summary>
+    public int Version { get; set; } = 4;
 
     public string Side { get; set; } = "right";
     public DateTime CalibratedUtc { get; set; } = DateTime.UtcNow;
@@ -110,7 +117,7 @@ public static class ImuCalibrationStore
                 var list = JsonSerializer.Deserialize<List<ImuHandCalibration>>(File.ReadAllText(FilePath));
                 return list?.FirstOrDefault(item =>
                     string.Equals(item.Side, side, StringComparison.OrdinalIgnoreCase)
-                    && item.Version >= 2
+                    && item.Version >= 4
                     && item.Fingers.Count == 5);
             }
         }

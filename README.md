@@ -7,7 +7,7 @@
 <h3 align="center">全程零3D打印，零额外定位器，轻量手指追踪手套</h3>
 
 <p align="center">
-<img alt="版本" src="https://img.shields.io/github/v/release/TheD0ubleC/OpenFinger?display_name=tag&style=flat-square&label=%E7%89%88%E6%9C%AC">
+<img alt="版本" src="https://img.shields.io/github/v/release/ygczqx/OpenFinger?display_name=tag&style=flat-square&label=%E7%89%88%E6%9C%AC">
   <img alt="OpenFingerKit协议" src="https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-v2-6b8cff?style=flat-square">
   <img alt="平台" src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20x64-555555?style=flat-square">
   <img alt="SteamVR" src="https://img.shields.io/badge/SteamVR-driver-2f2f2f?style=flat-square">
@@ -32,7 +32,7 @@ OpenFinger 是一套 SteamVR 手指追踪手套实现。
 
 | 项目      | 当前值                                                                                                                                           |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 产品版本  | <img alt="版本" src="https://img.shields.io/github/v/release/TheD0ubleC/OpenFinger?display_name=tag&style=flat-square&label=%E7%89%88%E6%9C%AC"> |
+| 产品版本  | <img alt="版本" src="https://img.shields.io/github/v/release/ygczqx/OpenFinger?display_name=tag&style=flat-square&label=%E7%89%88%E6%9C%AC"> |
 | 协议版本  | `v2`                                                                                                                                             |
 | 主要平台  | Windows x64                                                                                                                                      |
 | GUI       | WPF / .NET 10                                                                                                                                    |

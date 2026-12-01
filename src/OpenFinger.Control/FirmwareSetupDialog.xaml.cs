@@ -14,6 +14,9 @@ public partial class FirmwareSetupDialog : Window
     private readonly string _target;
     private readonly Dictionary<string, FingerField> _fingerFields;
 
+    // 同型固件刷写时沿用的"追踪开关模式"（界面没有这个下拉，只能从设备带过来）
+    private string? _reuseTrackingMode;
+
     private sealed class FingerField
     {
         public required string Key { get; init; }
@@ -28,7 +31,7 @@ public partial class FirmwareSetupDialog : Window
         public string Label { get; init; } = string.Empty;
     }
 
-    public FirmwareSetupDialog(MainVm vm, string packageLabel, string bootHint)
+    public FirmwareSetupDialog(MainVm vm, string packageLabel, string bootHint, DeviceVm? devicePins = null)
     {
         InitializeComponent();
 
@@ -48,7 +51,22 @@ public partial class FirmwareSetupDialog : Window
         var buttonOptions = vm.FirmwareButtonPinOptions.ToList();
 
         ConfigureFingerCombos(vm, adcOptions);
-        ConfigurePinCombo(TrackingSwitchComboBox, switchOptions, vm.FirmwareTrackingSwitchPin);
+        if (devicePins is not null)
+        {
+            // 同型固件：直接用待刷写板子当前的接线覆盖
+            SetFingerPin("thumb", devicePins.ThumbPin);
+            SetFingerPin("index", devicePins.IndexPin);
+            SetFingerPin("middle", devicePins.MiddlePin);
+            SetFingerPin("ring", devicePins.RingPin);
+            SetFingerPin("pinky", devicePins.PinkyPin);
+        }
+
+        ConfigurePinCombo(TrackingSwitchComboBox, switchOptions,
+            devicePins?.TrackingSwitchPin ?? vm.FirmwareTrackingSwitchPin);
+
+        // 追踪开关"模式"下拉已经从界面移除（固件页只保留引脚），
+        // 这里不要往引脚下拉里塞模式字符串（会把 int 型 SelectedValue 转换炸掉）。
+        _reuseTrackingMode = devicePins?.TrackingSwitchMode;
 
         // 震动反馈：与按键一样用开关类引脚候选，但"不使用"文案单独一份
         var hapticOptions = switchOptions
@@ -56,10 +74,11 @@ public partial class FirmwareSetupDialog : Window
                 ? new FirmwarePinOption { Value = -1, Label = "不使用震动反馈" }
                 : o)
             .ToList();
-        ConfigurePinCombo(HapticComboBox, hapticOptions, vm.FirmwareHapticPin);
+        ConfigurePinCombo(HapticComboBox, hapticOptions, devicePins?.HapticPin ?? vm.FirmwareHapticPin);
 
         // 震动强度 / 时长已从界面移除，使用固件默认值
-        ConfigurePinCombo(JoystickVrxComboBox, optionalAdcOptions, vm.FirmwareJoystickVrxPin);
+        ConfigurePinCombo(JoystickVrxComboBox, optionalAdcOptions,
+            devicePins?.JoystickVrxPin ?? vm.FirmwareJoystickVrxPin);
 
         // 选了 VRX 之后，VRY / SW 自动"顺延"选择相邻引脚（递增：VRX → VRY → SW）
         if (JoystickVrxComboBox is not null)
@@ -67,19 +86,23 @@ public partial class FirmwareSetupDialog : Window
             JoystickVrxComboBox.SelectionChanged += OnJoystickVrxSelectionChanged;
         }
 
-        ConfigurePinCombo(JoystickVryComboBox, optionalAdcOptions, vm.FirmwareJoystickVryPin);
-        ConfigurePinCombo(JoystickSwComboBox, optionalSwitchOptions, vm.FirmwareJoystickSwPin);
-        ConfigurePinCombo(BatteryAdcComboBox, vm.FirmwareBatteryAdcPinOptions.ToList(), vm.FirmwareBatteryAdcPin);
+        ConfigurePinCombo(JoystickVryComboBox, optionalAdcOptions,
+            devicePins?.JoystickVryPin ?? vm.FirmwareJoystickVryPin);
+        ConfigurePinCombo(JoystickSwComboBox, optionalSwitchOptions,
+            devicePins?.JoystickSwPin ?? vm.FirmwareJoystickSwPin);
+        ConfigurePinCombo(BatteryAdcComboBox, vm.FirmwareBatteryAdcPinOptions.ToList(),
+            devicePins?.BatteryAdcPin ?? vm.FirmwareBatteryAdcPin);
         // 充电检测的"不使用"文案要与摇杆按键区分开
         var chargeOptions = optionalSwitchOptions
             .Select(o => o.Value == -1
                 ? new FirmwarePinOption { Value = -1, Label = "不使用电池检测" }
                 : o)
             .ToList();
-        ConfigurePinCombo(BatteryChargeComboBox, chargeOptions, vm.FirmwareBatteryChargePin);
+        ConfigurePinCombo(BatteryChargeComboBox, chargeOptions,
+            devicePins?.BatteryChargePin ?? vm.FirmwareBatteryChargePin);
         // 三个独立按键默认“不使用按键”，由用户在本次刷写时选择。
-        ConfigurePinCombo(ButtonSystemComboBox, buttonOptions, -1);
-        ConfigurePinCombo(ButtonAComboBox, buttonOptions, -1);
+        ConfigurePinCombo(ButtonSystemComboBox, buttonOptions, devicePins?.ButtonSystemPin ?? -1);
+        ConfigurePinCombo(ButtonAComboBox, buttonOptions, devicePins?.ButtonAPin ?? -1);
 
         // 按键引脚：选了 A 之后，B / 系统键自动顺延（A → B → 系统键，递增）
         if (ButtonAComboBox is not null)
@@ -87,7 +110,7 @@ public partial class FirmwareSetupDialog : Window
             ButtonAComboBox.SelectionChanged += OnButtonASelectionChanged;
         }
 
-        ConfigurePinCombo(ButtonBComboBox, buttonOptions, -1);
+        ConfigurePinCombo(ButtonBComboBox, buttonOptions, devicePins?.ButtonBPin ?? -1);
 
 
         AttachValidationHandlers();
@@ -113,9 +136,9 @@ public partial class FirmwareSetupDialog : Window
     /// 开关模式已从界面移除：选了追踪开关引脚就用"接地按下（内部上拉）"这种最常见的接法，
     /// 没选引脚则保持 disabled（固件只认 disabled / active_high_pulldown / active_low_pullup）。
     /// </summary>
-    public string TrackingSwitchMode => GetSelectedPin(TrackingSwitchComboBox) >= 0
-        ? "active_low_pullup"
-        : "disabled";
+    public string TrackingSwitchMode => GetSelectedPin(TrackingSwitchComboBox) < 0
+        ? "disabled"
+        : (string.IsNullOrWhiteSpace(_reuseTrackingMode) ? "active_low_pullup" : _reuseTrackingMode!);
     public int JoystickVrxPin => GetSelectedPin(JoystickVrxComboBox);
     public int JoystickVryPin => GetSelectedPin(JoystickVryComboBox);
     public int JoystickSwPin => GetSelectedPin(JoystickSwComboBox);
@@ -135,6 +158,16 @@ public partial class FirmwareSetupDialog : Window
             ["ring"] = new FingerField { Key = "ring", Label = "无名指", PinComboBox = RingComboBox, ShareComboBox = RingShareComboBox },
             ["pinky"] = new FingerField { Key = "pinky", Label = "小指", PinComboBox = PinkyComboBox, ShareComboBox = PinkyShareComboBox }
         };
+    }
+
+    private void SetFingerPin(string key, int pin)
+    {
+        if (pin < 0 || !_fingerFields.TryGetValue(key, out var field))
+        {
+            return;
+        }
+
+        field.PinComboBox.SelectedValue = pin;
     }
 
     private void ConfigureFingerCombos(MainVm vm, IReadOnlyList<FirmwarePinOption> adcOptions)

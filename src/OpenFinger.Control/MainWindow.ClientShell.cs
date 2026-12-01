@@ -229,6 +229,9 @@ public partial class MainWindow
             case UiPageCatalog.Status:
                 NavigateToStatus();
                 break;
+            case UiPageCatalog.Log:
+                NavigateToLog();
+                break;
             case UiPageCatalog.Devices:
                 NavigateToDevices();
                 break;
@@ -275,6 +278,11 @@ public partial class MainWindow
         if (ReferenceEquals(activePage, StatusPageView))
         {
             return UiPageCatalog.Status;
+        }
+
+        if (ReferenceEquals(activePage, LogPageView))
+        {
+            return UiPageCatalog.Log;
         }
 
         if (ReferenceEquals(activePage, DevicesPageView))
@@ -452,6 +460,9 @@ public partial class MainWindow
         {
             case UiPageCatalog.Status:
                 NavigateToStatus();
+                break;
+            case UiPageCatalog.Log:
+                NavigateToLog();
                 break;
             case UiPageCatalog.Devices:
                 NavigateToDevices();

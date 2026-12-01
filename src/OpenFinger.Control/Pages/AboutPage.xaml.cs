@@ -5,7 +5,7 @@ namespace OpenFinger.Control.Pages;
 public partial class AboutPage : UserControl
 {
     private const string BilibiliUrl = "https://space.bilibili.com/1965296126";
-    private const string GitHubUrl = "https://github.com/TheD0ubleC/OpenFinger";
+    private const string GitHubUrl = "https://github.com/ygczqx/OpenFinger";
     private const string VRChatUrl = "https://vrchat.com/home/user/usr_f80f61e0-9018-4b43-8020-8bb2f9ff4a2d";
 
     public AboutPage()

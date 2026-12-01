@@ -13,6 +13,17 @@ public partial class MainWindow : Window
         {
             ImuPageView.CalibrationRequested += OnImuCalibrationRequested;
         }
+
+        if (FirmwarePageView is not null)
+        {
+            FirmwarePageView.ReadPinConfigRequested += OnReadPinConfigRequested;
+            FirmwarePageView.FlashFirmwareRequested += OnPanelFlashFirmwareRequested;
+            FirmwarePageView.WritePinConfigRequested += OnPanelWritePinConfigRequested;
+            FirmwarePageView.ReverifyRequested += OnPanelReverifyRequested;
+            FirmwarePageView.ClearLogRequested += OnPanelClearLogRequested;
+            FirmwarePageView.PinConfigModeRequested += OnPinConfigModeRequested;
+            FirmwarePageView.PortModeSwitchRequested += OnPortModeSwitchRequested;
+        }
     }
 
     private void OnHomeTabClick(object sender, RoutedEventArgs e)
@@ -38,6 +49,11 @@ public partial class MainWindow : Window
     private void OnStatusTabClick(object sender, RoutedEventArgs e)
     {
         NavigateToStatus();
+    }
+
+    private void OnLogTabClick(object sender, RoutedEventArgs e)
+    {
+        NavigateToLog();
     }
 
     private void OnImuTabClick(object sender, RoutedEventArgs e)
@@ -110,6 +126,11 @@ public partial class MainWindow : Window
         ShowPage(StatusPageView, StatusTabButton);
     }
 
+    public void NavigateToLog()
+    {
+        ShowPage(LogPageView, LogTabButton);
+    }
+
     public void NavigateToSettings()
     {
         ShowPage(SettingsPageView, SettingsTabButton);
@@ -130,12 +151,17 @@ public partial class MainWindow : Window
         PreviewPageView.Visibility = Visibility.Collapsed;
         GesturePageView.Visibility = Visibility.Collapsed;
         StatusPageView.Visibility = Visibility.Collapsed;
+        LogPageView.Visibility = Visibility.Collapsed;
         SettingsPageView.Visibility = Visibility.Collapsed;
         AboutPageView.Visibility = Visibility.Collapsed;
 
         activePage.Visibility = Visibility.Visible;
         ActivateButton(activeButton);
         RememberActivePage(activePage);
+
+        // 预览页：进入即开始采集，离开即停止（不再有「开启预览」按钮）
+        PreviewPageView.SetActive(ReferenceEquals(activePage, PreviewPageView));
+
         RefreshUiFromState();
     }
 
@@ -149,6 +175,7 @@ public partial class MainWindow : Window
         PreviewTabButton.Style = (Style)FindResource("NavButtonStyle");
         GestureTabButton.Style = (Style)FindResource("NavButtonStyle");
         StatusTabButton.Style = (Style)FindResource("NavButtonStyle");
+        LogTabButton.Style = (Style)FindResource("NavButtonStyle");
         SettingsTabButton.Style = (Style)FindResource("NavButtonStyle");
         AboutTabButton.Style = (Style)FindResource("NavButtonStyle");
         activeButton.Style = (Style)FindResource("NavButtonActiveStyle");
