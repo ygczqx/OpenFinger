@@ -59,7 +59,11 @@ public sealed class ImuHandCalibration
     /// 4：rel 的坐标系改为 conj(hand) ⊗ finger（手背坐标系为基准）。
     ///    旧版用 hand ⊗ conj(finger)，手掌一转弯曲量就漂 —— 旧数据必须重新校准。
     /// </summary>
-    public int Version { get; set; } = 4;
+    /// <summary>
+    /// 5 = 修正四元数分量顺序（WPF 构造是 x,y,z,w）。
+    /// 4 及更早的 Ref/Axis 是按错位约定算出来的，物理含义错误，必须作废重校。
+    /// </summary>
+    public int Version { get; set; } = 5;
 
     public string Side { get; set; } = "right";
     public DateTime CalibratedUtc { get; set; } = DateTime.UtcNow;
@@ -117,7 +121,7 @@ public static class ImuCalibrationStore
                 var list = JsonSerializer.Deserialize<List<ImuHandCalibration>>(File.ReadAllText(FilePath));
                 return list?.FirstOrDefault(item =>
                     string.Equals(item.Side, side, StringComparison.OrdinalIgnoreCase)
-                    && item.Version >= 4
+                    && item.Version >= 5
                     && item.Fingers.Count == 5);
             }
         }

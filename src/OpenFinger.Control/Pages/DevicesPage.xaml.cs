@@ -136,12 +136,20 @@ public partial class DevicesPage : UserControl
         }
 
         var selectedRole = comboBox.SelectedValue as string ?? string.Empty;
-        MainWindow.DebugLog("role", $"OnDeviceRoleChanged: comboBox.SelectedValue={selectedRole}, device={device.DisplayName}, device.Role={device.Role}");
+        MainWindow.DebugLog("role", $"OnDeviceRoleChanged: SelectedValue={selectedRole}, Removed={e.RemovedItems.Count}, device={device.DisplayName}, device.Role={device.Role}");
 
-        // 值没变就是刷新时控件补发的事件，不是用户操作：不提交，只在过程记录里留一行。
+        // 设备列表重建（卡片容器被重新创建）时，ComboBox 是从"没有选择"绑定到当前值的，
+        // RemovedItems 为空。这不是用户改角色，不能提交、也不该往过程记录里写。
+        if (e.RemovedItems.Count == 0)
+        {
+            MainWindow.DebugLog("role", "  容器初始化，忽略");
+            return;
+        }
+
+        // 用户确实动了下拉，但选中的还是原来的角色：不重复提交，只留一行记录。
         if (string.Equals(selectedRole, device.Role, StringComparison.OrdinalIgnoreCase))
         {
-            MainWindow.DebugLog("role", "  角色未变化，跳过提交（刷新回写导致的事件）");
+            MainWindow.DebugLog("role", "  角色未变化，跳过提交");
             owner.AppendFriendlyFirmwareLine("提交引脚配置与设备配置相同。");
             return;
         }

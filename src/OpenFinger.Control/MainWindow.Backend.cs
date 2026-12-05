@@ -188,6 +188,8 @@ public partial class MainWindow
     private readonly double[] _imuSplay = new double[5];
     // IMU 弯曲度（0=伸直, 1=握紧），直接作为驱动的 bend
     private readonly double[] _imuCurl = new double[5];
+    // 诊断用：每根手指当前的 raw 弯曲角（度），显示在 IMU 页的「弯曲诊断」表格
+    private readonly double[] _imuCurlRawDeg = new double[5];
     // curl 基线（IMU 安装角度带来的固定偏移），连上后前若干帧自动标定
     private readonly double[] _imuCurlBaseline = new double[5];
     private readonly int[] _imuCurlBaselineSamples = new int[5];
@@ -273,8 +275,8 @@ public partial class MainWindow
             _vm.FirmwareReportRateOptions.Add(option);
         }
 
-        // IMU 固件的采样频率只有两档（固件里 imu_hz 只按 50 / 100 处理）
-        foreach (var hz in new[] { 50, 100 })
+        // IMU 固件支持的采样频率：30 Hz 最省电、发热最低，50/100 逐步升高
+        foreach (var hz in new[] { 30, 50, 100 })
         {
             _vm.FirmwareImuHzOptions.Add(new FirmwareModeOption { Value = hz.ToString(), Label = $"{hz} Hz" });
         }
@@ -671,6 +673,19 @@ public partial class MainWindow
     }
 
     /// <summary>
+    /// 顶部「当前控制器」按钮：文案 + 配色。
+    /// 手套 = 绿色（OpenFinger 驱动手指），手柄 = 橙黄色（角色交还真实控制器）。
+    /// </summary>
+    private void UpdateCompactHandRoleButton()
+    {
+        var isGlove = ClaimHandRole;
+        CompactHandRoleButton.Content = isGlove ? "手套" : "手柄";
+        CompactHandRoleButton.Background = (Brush)FindResource(isGlove ? "BrushSuccessBg" : "BrushWarningBg");
+        CompactHandRoleButton.Foreground = (Brush)FindResource(isGlove ? "BrushSuccessText" : "BrushWarningText");
+        CompactHandRoleButton.BorderBrush = (Brush)FindResource(isGlove ? "BrushSuccessBorder" : "BrushWarningBorder");
+    }
+
+    /// <summary>
     /// 状态页的「手柄 / 手套」切换。驱动只在启动时读配置，所以切换后需要重启 SteamVR 才生效。
     /// </summary>
     public async Task ToggleHandRoleModeAsync()
@@ -681,6 +696,7 @@ public partial class MainWindow
             WriteClaimHandRole(next);
             _claimHandRole = next;
             StatusPageView.SetHandRoleMode(next);
+            UpdateCompactHandRoleButton();
 
             var note = next
                 ? "已切换为「手套」：由 OpenFinger 驱动手指，真实手柄的按键/摇杆将不可用。"
@@ -1193,8 +1209,10 @@ public partial class MainWindow
 
             EnsureExternalPackageSentinel();
 
+            // 成功时不显示"已找到 N 个内置固件包"这种提示（列表本身已经说明了），
+            // 只在真的一个包都没有时给出诊断信息。
             _vm.FirmwareCatalogStatus = _vm.FirmwarePackages.Count > 1
-                ? $"已找到 {_vm.FirmwarePackages.Count - 1} 个内置固件包。"
+                ? string.Empty
                 : "没有找到内置固件包，请检查 FirmwarePackages 目录。";
 
             SelectRecommendedFirmwarePackage();
@@ -1267,7 +1285,54 @@ public partial class MainWindow
     private bool _firmwarePinPanelsInitialized;
     private bool _firmwarePinPanelsImuMode;
 
-    /// <summary>引脚卡片上的「固件写入」：等同原来的「开始刷写」。</summary>
+    private readonly float[] _imuPreviewCurls = new float[5];
+    private readonly float[] _imuPreviewSplays = new float[5];
+
+    /// <summary>
+    /// 把 IMU 侧的 curl / splay 喂给 IMU 页的单手 3D 预览（只吃 IMU 数据源）。
+    /// 预览显示的手必须和实际接入的手套一致：
+    /// 切到没有设备的那只手时不喂数据，否则会拿这只手套的数据去驱动另一只手。
+    /// </summary>
+    private void UpdateImuHandPreview()
+    {
+        if (ImuPageView is null)
+        {
+            return;
+        }
+
+        var deviceIsRight = !string.Equals(ResolveImuHandSide(), "left", StringComparison.OrdinalIgnoreCase);
+
+        // 预览默认按设备的佩戴方式选左右手（只在第一次生效，之后听用户的）
+        ImuPageView.SetDefaultPreviewHand(deviceIsRight);
+
+        // 用户切到了另一只手：那只手没有 IMU，不要拿现有数据去驱动它
+        if (ImuPageView.PreviewRight != deviceIsRight)
+        {
+            ImuPageView.UpdatePreview(_imuPreviewCurls, _imuPreviewSplays, hasData: false,
+                deviceIsRight ? "左手没有接入 IMU 手套" : "右手没有接入 IMU 手套");
+            return;
+        }
+
+        var fresh = _quatSeen[0] && (DateTime.UtcNow - _quatUpdatedUtc[0]).TotalSeconds <= 2.0;
+        if (!fresh)
+        {
+            ImuPageView.UpdatePreview(_imuPreviewCurls, _imuPreviewSplays, hasData: false,
+                "等待 IMU 数据…（手背 IMU 无数据时不绘制）");
+            return;
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            _imuPreviewCurls[i] = (float)Math.Clamp(_imuCurl[i], 0.0, 1.0);
+            _imuPreviewSplays[i] = (float)Math.Clamp(_imuSplay[i], -1.0, 1.0);
+        }
+
+        ImuPageView.UpdatePreview(_imuPreviewCurls, _imuPreviewSplays, hasData: true);
+    }
+
+    /// <summary>
+    /// 引脚卡片上的「固件写入」：等同原来的「开始刷写」。
+    /// </summary>
     private async void OnPanelFlashFirmwareRequested(object? sender, EventArgs e)
     {
         await StartFirmwareFlowAsync();
@@ -1391,7 +1456,7 @@ public partial class MainWindow
                     status.ImuMapList,
                     "x,y,z");
 
-                // 回报率也一并读回来：IMU 固件用的是 imu_hz（50/100），
+                // 回报率也一并读回来：IMU 固件用的是 imu_hz（30/50/100），
                 // 不要再去动 FirmwareReportRateHz —— 那是 POT 的 report_hz，
                 // 改动它会把 POT 的回报率一起带偏。
                 if (status.ImuHz > 0)
@@ -2506,10 +2571,35 @@ public partial class MainWindow
 
         if (!sameShape)
         {
-            _vm.Devices.Clear();
-            foreach (var snapshot in snapshots)
+            // 按 Id 复用已有实例：Clear() + Add() 会让 ListBox 重新生成卡片容器，
+            // 卡片里的角色下拉框跟着重建，会误发一次"选择已变"。
+            var existingById = _vm.Devices.ToDictionary(item => item.Id, StringComparer.OrdinalIgnoreCase);
+            for (var index = 0; index < snapshots.Count; index++)
             {
-                _vm.Devices.Add(snapshot);
+                var snapshot = snapshots[index];
+                if (existingById.TryGetValue(snapshot.Id, out var reusable))
+                {
+                    ApplyDeviceSnapshot(reusable, snapshot);
+                    var currentIndex = _vm.Devices.IndexOf(reusable);
+                    if (currentIndex != index)
+                    {
+                        _vm.Devices.Move(currentIndex, index);
+                    }
+
+                    continue;
+                }
+
+                _vm.Devices.Insert(index, snapshot);
+            }
+
+            // 去掉已经不存在的设备（从尾部往前删，避免索引错位）
+            var liveIds = snapshots.Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            for (var index = _vm.Devices.Count - 1; index >= 0; index--)
+            {
+                if (!liveIds.Contains(_vm.Devices[index].Id))
+                {
+                    _vm.Devices.RemoveAt(index);
+                }
             }
 
             return;
@@ -2967,7 +3057,7 @@ public partial class MainWindow
         _vm.FirmwareBatteryChargePin = _config.Firmware.BatteryChargePin;
         _vm.FirmwareImuSdaList = string.IsNullOrWhiteSpace(_config.Firmware.ImuSdaList) ? "-1,-1,-1,-1,-1,-1" : _config.Firmware.ImuSdaList;
         _vm.FirmwareImuSclList = string.IsNullOrWhiteSpace(_config.Firmware.ImuSclList) ? "-1,-1,-1,-1,-1,-1" : _config.Firmware.ImuSclList;
-        _vm.FirmwareImuHz = _config.Firmware.ImuHz is 50 or 100 or 200 ? _config.Firmware.ImuHz : 50;
+        _vm.FirmwareImuHz = _config.Firmware.ImuHz is 30 or 50 or 100 or 200 ? _config.Firmware.ImuHz : 50;
         _vm.FirmwareImuMap = string.IsNullOrWhiteSpace(_config.Firmware.ImuMap) ? "x,y,z" : _config.Firmware.ImuMap;
         _vm.FirmwareImuMapList = string.IsNullOrWhiteSpace(_config.Firmware.ImuMapList)
             ? _vm.FirmwareImuMap
@@ -3600,7 +3690,7 @@ public partial class MainWindow
 
         EnsureImuCalibrationLoaded();
 
-        var hand = new System.Windows.Media.Media3D.Quaternion(_quatW[0], _quatX[0], _quatY[0], _quatZ[0]);
+        var hand = MakeQuat(_quatW[0], _quatX[0], _quatY[0], _quatZ[0]);
         if (hand.W * hand.W + hand.X * hand.X + hand.Y * hand.Y + hand.Z * hand.Z < 1e-9)
         {
             return;
@@ -3615,10 +3705,11 @@ public partial class MainWindow
             if (!_quatSeen[finger] || (DateTime.UtcNow - _quatUpdatedUtc[finger]).TotalSeconds > 2.0)
             {
                 _imuSplay[index] = 0.0;
+                ResetImuAngleUnwrap(index);
                 continue;
             }
 
-            var q = new System.Windows.Media.Media3D.Quaternion(_quatW[finger], _quatX[finger], _quatY[finger], _quatZ[finger]);
+            var q = MakeQuat(_quatW[finger], _quatX[finger], _quatY[finger], _quatZ[finger]);
             if (q.W * q.W + q.X * q.X + q.Y * q.Y + q.Z * q.Z < 1e-9)
             {
                 continue;
@@ -3646,10 +3737,55 @@ public partial class MainWindow
 
             curl = Math.Clamp(curl < 0 ? 95 + curl : curl, 0, 95);
 
+            // 单向弯曲模式：横向摆动整体丢弃，splay 恒为 0，弯曲只取绕弯曲轴的 twist 分量。
+            // 这样无论怎么左右晃手指，驱动侧都不会出现横向摆动。
+            var unidirectional = ImuPageView?.UnidirectionalBend ?? true;
+            if (unidirectional)
+            {
+                _imuSplay[index] = 0.0;
+
+                if (_imuCurlBaselineSamples[index] < 25)
+                {
+                    _imuCurlBaselineSamples[index]++;
+                    _imuCurlBaseline[index] += (curl - _imuCurlBaseline[index]) / _imuCurlBaselineSamples[index];
+                }
+
+                if (TryGetUnidirectionalCurl(index, rel, out var signedAngle))
+                {
+                    // 先做帧间展开，再取幅度：指中安装的累计角度会超过 180°，
+                    // 不展开就会折叠成"越弯越直"。
+                    var unwrapped = UnwrapImuAngle(index, signedAngle, nowUtc);
+                    var magnitude = Math.Abs(unwrapped);
+
+                    // 静止自动重锚（参考 SlimeVR 的漂移管理思路）：
+                    // 6 轴 IMU 的 yaw 不可观测，每颗自由漂移，漂移会直接污染 rel。
+                    // 手指静止且明显接近伸直时，把 Ref 缓慢拉向当前姿态，把漂移吃掉。
+                    // 只在小角度时动手，握拳/半弯状态完全不动，不会吃掉真实弯曲。
+                    var anchored = AutoReanchorReference(index, rel, magnitude, nowUtc);
+
+                    AdaptiveCurlRange(index, magnitude, nowUtc);
+                    _imuCurl[index] = Math.Clamp(magnitude / Math.Max(_imuCurlRangeDeg[index], 10.0), 0.0, 1.0);
+                    // 显示带符号的 raw：伸直时应接近 0，往掌心弯为固定符号。
+                    _imuCurlRawDeg[index] = unwrapped;
+                    LogImuDiag(index, $"uni f{finger} curl={_imuCurl[index]:F3} raw={signedAngle:F1} unw={unwrapped:F1} range={_imuCurlRangeDeg[index]:F1}"
+                                      + (anchored ? " reanchor" : string.Empty)
+                                      + ImuAxisDiag(entry, rel));
+                    LogImuBurst(index, $"f{finger} raw={signedAngle:F1} relRef={SignedAngleDegrees(MultiplyQuat(ConjugateQuat(MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ)), rel), new System.Windows.Media.Media3D.Vector3D(1,0,0)):F1} curl={_imuCurl[index]:F3}");
+                }
+                else
+                {
+                    var curlCorrected = Math.Clamp(Math.Abs(curl - _imuCurlBaseline[index]), 0.0, 95.0);
+                    _imuCurl[index] = curlCorrected / 95.0;
+                    _imuCurlRawDeg[index] = curl - _imuCurlBaseline[index];
+                }
+
+                continue;
+            }
+
             if (entry is { HasSplayAxis: true } && entry.SplayDeg > 8.0)
             {
                 // 有校准轴：直接把手背→手指的相对旋转投影到"张开轴"上
-                var referenceQ = new System.Windows.Media.Media3D.Quaternion(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+                var referenceQ = MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
                 var relativeToReference = MultiplyQuat(ConjugateQuat(referenceQ), rel);
                 var splayDeg = SignedAngleDegrees(
                     relativeToReference,
@@ -3660,7 +3796,7 @@ public partial class MainWindow
             {
                 // 没有张开轴：旧的"除掉 curl 再取 yaw"+ 自适应基线
                 var half = curl * Math.PI / 360.0;
-                var curlQ = new System.Windows.Media.Media3D.Quaternion(Math.Sin(half), 0, 0, Math.Cos(half));
+                var curlQ = MakeQuat(Math.Cos(half), Math.Sin(half), 0, 0);
                 var decurled = MultiplyQuat(curlQ, q);
                 var splayRaw = YawDegrees(MultiplyQuat(hand, ConjugateQuat(decurled)));
 
@@ -3701,6 +3837,7 @@ public partial class MainWindow
                 // 峰值缓慢衰减（每分钟 -1.5%），这样手指活动范围变了也能跟上。
                 AdaptiveCurlRange(index, angleDeg, nowUtc);
                 _imuCurl[index] = Math.Clamp(angleDeg / Math.Max(_imuCurlRangeDeg[index], 10.0), 0.0, 1.0);
+                _imuCurlRawDeg[index] = angleDeg;
                 LogImuDiag(index, $"adaptive curl={_imuCurl[index]:F3} angle={angleDeg:F1} range={_imuCurlRangeDeg[index]:F1}");
             }
             else
@@ -3708,7 +3845,8 @@ public partial class MainWindow
                 // 没有校准数据时按"离静止基线的角度"算，正负都算弯曲（IMU 安装方向不定）
                 var curlCorrected = Math.Clamp(Math.Abs(curl - _imuCurlBaseline[index]), 0.0, 95.0);
                 _imuCurl[index] = curlCorrected / 95.0;
-                LogImuDiag(index, $"auto  curl={_imuCurl[index]:F3} raw={curl:F1} base={_imuCurlBaseline[index]:F1}");
+                _imuCurlRawDeg[index] = curl - _imuCurlBaseline[index];
+                LogImuDiag(index, $"auto f{finger} curl={_imuCurl[index]:F3} raw={curl:F1} base={_imuCurlBaseline[index]:F1}");
             }
         }
 
@@ -3718,6 +3856,250 @@ public partial class MainWindow
     }
 
     private readonly DateTime[] _lastImuDiagUtc = new DateTime[5];
+
+    // 角度连续性展开用的上一帧状态
+    private readonly double[] _imuAnglePrev = new double[5];
+    private readonly bool[] _imuAnglePrevValid = new bool[5];
+    private readonly DateTime[] _imuAnglePrevUtc = new DateTime[5];
+
+    /// <summary>
+    /// 把单帧的 (-180°, 180°] 角度按帧间连续性展开成「真实累计角度」。
+    ///
+    /// 为什么需要：IMU 装在指中时，握拳累计 MCP+PIP 约 170°~200°。
+    /// 四元数只能把旋转表示成 ≤180°，超过就折叠成 360-θ：
+    /// 弯到 190° 会读成 170°，再弯反而更小 —— 也就是「越弯越直」。
+    ///
+    /// 手指在 50Hz 下每帧最多转几度，所以每帧选「离上一帧最近的等价角」
+    /// 就能把折叠还原，得到 0→200° 的单调曲线。
+    /// </summary>
+    private double UnwrapImuAngle(int finger, double signedDeg, DateTime nowUtc)
+    {
+        if (finger < 0 || finger >= _imuAnglePrev.Length)
+        {
+            return signedDeg;
+        }
+
+        if (!_imuAnglePrevValid[finger])
+        {
+            _imuAnglePrevValid[finger] = true;
+            _imuAnglePrev[finger] = signedDeg;
+            _imuAnglePrevUtc[finger] = nowUtc;
+            return signedDeg;
+        }
+
+        var prev = _imuAnglePrev[finger];
+        var value = signedDeg;
+
+        // 选离上一帧最近的等价角（加/减 360° 的整数倍）
+        while (value - prev > 180.0)
+        {
+            value -= 360.0;
+        }
+
+        while (value - prev < -180.0)
+        {
+            value += 360.0;
+        }
+
+        // 防"卡圈"：手指从接近 180° 快速回到 0° 时，"最近的等价角"会选中 360°，
+        // 之后就一直稳定在 360（实测出现过 raw=0 / unw=360，手指伸直却显示全弯）。
+        // 这里把错误分支丢掉，直接用原始值重新锚定：
+        //   1) 展开值超出物理可能的弯曲范围；
+        //   2) 原始角度已回到伸直附近，累计值却还很大。
+        if (Math.Abs(value) > 300.0
+            || (Math.Abs(signedDeg) < 20.0 && Math.Abs(value) > 90.0))
+        {
+            value = signedDeg;
+        }
+
+        // 夹在物理合理范围（手指累计弯曲不会超过约 270°）
+        value = Math.Clamp(value, -270.0, 270.0);
+
+        _imuAnglePrev[finger] = value;
+        _imuAnglePrevUtc[finger] = nowUtc;
+        return value;
+    }
+
+    /// <summary>IMU 数据断了就清掉展开状态，恢复时重新锚定。</summary>
+    private void ResetImuAngleUnwrap(int finger)
+    {
+        if (finger < 0 || finger >= _imuAnglePrevValid.Length)
+        {
+            return;
+        }
+
+        _imuAnglePrevValid[finger] = false;
+    }
+
+    /// <summary>
+    /// 校准/归零后清掉所有弯曲相关的运行状态。
+    /// 同时开启一个短暂的高频诊断窗口，打印接下来 40 帧的原始角度 ——
+    /// 只有这样才能确定"校准完就弯"到底是采样错、还是漂移、还是别的 bug。
+    /// </summary>
+    private int _imuDiagBurstFrames;
+    private void ResetImuCurlRuntime()
+    {
+        _imuDiagBurstFrames = 40;
+        for (var i = 0; i < 5; i++)
+        {
+            ResetImuAngleUnwrap(i);
+            _imuCurlRangeDeg[i] = 0.0;          // 下次 AdaptiveCurlRange 会重新播种 120°
+            _imuCurlRangeUtc[i] = DateTime.MinValue;
+            _imuCurlBaselineSamples[i] = 0;
+            _imuCurlBaseline[i] = 0.0;
+            _imuCurl[i] = 0.0;
+            _imuSplay[i] = 0.0;
+            _imuSplayBaselineReady[i] = false;
+            _imuSplayBaseline[i] = 0.0;
+        }
+    }
+
+    /// <summary>
+    /// 高频诊断：正常按 2 秒节流；若处于 burst 窗口则每帧都写，
+    /// 用来观察校准/归零后最初几十帧的真实数值。
+    /// </summary>
+    private void LogImuBurst(int finger, string message)
+    {
+        if (_imuDiagBurstFrames <= 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var path = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "OpenFinger",
+                "preview_debug.log");
+            System.IO.File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} BURST {message}{Environment.NewLine}");
+        }
+        catch
+        {
+        }
+
+        if (finger == 4)
+        {
+            _imuDiagBurstFrames--;
+        }
+    }
+
+    // 自动重锚的节流状态
+    private readonly DateTime[] _imuReanchorUtc = new DateTime[5];
+    private DateTime _imuReanchorSaveUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// 静止自动重锚：手指静止且接近伸直时，把校准的伸直参考 Ref 缓慢拉向当前姿态。
+    ///
+    /// 为什么要做：6 轴 IMU 的 yaw 不可观测，每颗 IMU 独立漂移（实测无名指的 yaw
+    /// 比其它四指多漂了 135°）。漂移会直接进入 rel，表现为"明明没动，弯曲量却在变"。
+    /// SlimeVR 靠定期 Reset 管理漂移，这里改成在"静止 + 接近伸直"时自动慢慢对齐，
+    /// 用户不用手动操作。
+    ///
+    /// 安全边界：只在角度 &lt; 25° 且手指静止 &gt; 1.2 秒时才动，
+    /// 握拳或半弯状态完全不动，不会把真实弯曲吃掉。
+    /// </summary>
+    private bool AutoReanchorReference(
+        int finger,
+        System.Windows.Media.Media3D.Quaternion rel,
+        double magnitudeDeg,
+        DateTime nowUtc)
+    {
+        var entry = GetFingerCalibration(finger);
+        if (entry is null)
+        {
+            return false;
+        }
+
+        if (magnitudeDeg > 25.0 || _imuStillSeconds[finger] < 1.2)
+        {
+            return false;
+        }
+
+        // 每 100ms 最多对齐一次，速率约 3%/次 —— 足够吃掉慢漂移，又不会跟着抖动走
+        if ((nowUtc - _imuReanchorUtc[finger]).TotalMilliseconds < 100.0)
+        {
+            return false;
+        }
+
+        _imuReanchorUtc[finger] = nowUtc;
+
+        var reference = MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+        reference.Normalize();
+
+        // 单位化插值（k 很小，nlerp 与 slerp 差别可忽略）
+        const double k = 0.03;
+        var blended = MakeQuat(
+            reference.W + ((rel.W - reference.W) * k),
+            reference.X + ((rel.X - reference.X) * k),
+            reference.Y + ((rel.Y - reference.Y) * k),
+            reference.Z + ((rel.Z - reference.Z) * k));
+        blended.Normalize();
+
+        entry.RefW = blended.W;
+        entry.RefX = blended.X;
+        entry.RefY = blended.Y;
+        entry.RefZ = blended.Z;
+
+        // 落盘节流：每 20 秒存一次，避免频繁写文件
+        if ((nowUtc - _imuReanchorSaveUtc).TotalSeconds > 20.0 && _imuCalibration is not null)
+        {
+            _imuReanchorSaveUtc = nowUtc;
+            try
+            {
+                OpenFinger.Control.Core.ImuCalibrationStore.Save(_imuCalibration);
+            }
+            catch
+            {
+                // 存盘失败不影响运行
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 诊断用：把「当前相对旋转的实际轴」和「校准存下的弯曲轴」一起打出来。
+    /// 两者方向差很多时，说明校准时学到的轴和实际弯曲不一致（装歪 / 校准过期）。
+    /// </summary>
+    private string ImuAxisDiag(OpenFinger.Control.Core.ImuFingerCalibration? entry, System.Windows.Media.Media3D.Quaternion rel)
+    {
+        if (entry is not { HasBendAxis: true })
+        {
+            return " axis=no-calib";
+        }
+
+        var reference = MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+        reference.Normalize();
+        var relativeToReference = MultiplyQuat(ConjugateQuat(reference), rel);
+
+        var vx = relativeToReference.X;
+        var vy = relativeToReference.Y;
+        var vz = relativeToReference.Z;
+        var len = Math.Sqrt((vx * vx) + (vy * vy) + (vz * vz));
+        if (len < 1e-6)
+        {
+            return " axis=identity";
+        }
+
+        vx /= len;
+        vy /= len;
+        vz /= len;
+
+        var ax = entry.AxisX;
+        var ay = entry.AxisY;
+        var az = entry.AxisZ;
+        var alen = Math.Sqrt((ax * ax) + (ay * ay) + (az * az));
+        if (alen > 1e-6)
+        {
+            ax /= alen;
+            ay /= alen;
+            az /= alen;
+        }
+
+        // 点积接近 ±1 表示实际转动轴与校准轴一致；接近 0 表示完全垂直（轴选错了）
+        var dot = (vx * ax) + (vy * ay) + (vz * az);
+        return $" live=({vx:F2},{vy:F2},{vz:F2}) calib=({ax:F2},{ay:F2},{az:F2}) dot={dot:F2}";
+    }
 
     /// <summary>
     /// IMU 侧诊断：按手指各自节流（每根手指每 2 秒一条），
@@ -3751,16 +4133,16 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// 自适应弯曲量程：跟踪每根手指实测能达到的最大弯曲角，用它当分母把角度归一化到 0..1。
+    /// 自适应弯曲量程：用一个缓慢回落的峰值作为分母，把角度归一化到 0..1。
     ///
-    /// 为什么需要：校准得到的 FistDeg 受采样影响极大（实测出现过 186°、222° 这种假值，
-    /// 也出现过一律兜底成 60° 的情况）。分母偏大 → curl 永远到不了 1（弯曲被压扁）；
-    /// 分母偏小 → 手指刚弯一点就饱和（"一下合拢"）。
+    /// 之前的实现有缺陷：只要 angle >= range*0.92 就按 exp(-0.35) 衰减量程，
+    /// 结果是"量程追着当前角度跑"——实测日志里 range 始终等于 angle
+    /// （37.4/37.4、67.8/67.8、90.9/89.4），于是 curl 恒为 1.000。
     ///
-    /// 策略：
-    ///   * 角度超过当前量程 → 立刻抬高（学习新的峰值）；
-    ///   * 只在"手指已经接近量程顶部"时才缓慢下调，避免把手伸直时的低角度当成峰值；
-    ///   * 量程夹在 20°~160°，防止误动作把量程带飞。
+    /// 现在的策略：
+    ///   * 角度超过量程 → 立刻抬高（学习峰值）；
+    ///   * 只有角度明显低于峰值（< 75%）时才缓慢下调，每秒最多 1°，
+    ///     这样手伸直时量程不会塌，手弯着时也不会被追平。
     /// </summary>
     private void AdaptiveCurlRange(int finger, double angleDeg, DateTime nowUtc)
     {
@@ -3780,28 +4162,21 @@ public partial class MainWindow
             return;
         }
 
+        var elapsed = Math.Clamp((nowUtc - _imuCurlRangeUtc[finger]).TotalSeconds, 0.0, 1.0);
+        _imuCurlRangeUtc[finger] = nowUtc;
+
         var range = _imuCurlRangeDeg[finger];
 
-        // 抬高：这是主要的学习路径
         if (angleDeg > range)
         {
-            _imuCurlRangeDeg[finger] = Math.Min(angleDeg, 160.0);
-            _imuCurlRangeUtc[finger] = nowUtc;
-            return;
+            // 抬高：主要学习路径，立即跟上
+            range = angleDeg;
         }
-
-        // 下调：只有当手指确实弯到了接近量程顶部时，才认为量程设大了，缓慢收敛。
-        // 手指伸直（角度很小）时不动它，否则会把平凡的低角度当成峰值。
-        if (angleDeg >= range * 0.92)
+        else if (angleDeg < range * 0.75)
         {
-            var elapsed = (nowUtc - _imuCurlRangeUtc[finger]).TotalSeconds;
-            if (elapsed > 0)
-            {
-                // 约 0.35/s 的指数收敛：120° → 50° 大约 2.5 秒
-                var factor = Math.Exp(-0.35 * Math.Min(elapsed, 1.0));
-                range *= factor;
-                _imuCurlRangeUtc[finger] = nowUtc;
-            }
+            // 下调：只有手指确实回软了才降，且非常慢（1°/s）。
+            // 手指保持在量程附近时完全不动它，避免量程被追平导致 curl 恒为 1。
+            range -= 1.0 * elapsed;
         }
 
         _imuCurlRangeDeg[finger] = Math.Clamp(range, 20.0, 160.0);
@@ -3864,15 +4239,26 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// 统一四元数构造：外部数据/校准存的是 (w,x,y,z)，而 WPF 的 Quaternion
+    /// 构造函数是 (x,y,z,w)。全项目必须通过这个函数构造，避免标量错位。
+    /// </summary>
+    internal static System.Windows.Media.Media3D.Quaternion MakeQuat(double w, double x, double y, double z)
+        => new(x, y, z, w);
+
     private static System.Windows.Media.Media3D.Quaternion ConjugateQuat(System.Windows.Media.Media3D.Quaternion q)
-        => new(-q.X, -q.Y, -q.Z, q.W);
+        => new(-q.X, -q.Y, -q.Z, q.W);   // WPF 构造是 (x,y,z,w)，标量 q.W 保持在末位 —— 正确
 
     private static System.Windows.Media.Media3D.Quaternion MultiplyQuat(
-        System.Windows.Media.Media3D.Quaternion a, System.Windows.Media.Media3D.Quaternion b) => new(
-        a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z,
-        a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y,
-        a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X,
-        a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W);
+        System.Windows.Media.Media3D.Quaternion a, System.Windows.Media.Media3D.Quaternion b)
+    {
+        // 先按标准 (w,x,y,z) 算，再用 MakeQuat 转成 WPF 的 (x,y,z,w)
+        var w = a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z;
+        var x = a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y;
+        var y = a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X;
+        var z = a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W;
+        return MakeQuat(w, x, y, z);
+    }
 
     /// <summary>取某根手指的有效校准项；没有校准或该指未参与时返回 null。</summary>
     private OpenFinger.Control.Core.ImuFingerCalibration? GetFingerCalibration(int index)
@@ -4690,8 +5076,9 @@ public partial class MainWindow
 
     private void RefreshUiFromState()
     {
-        // 状态页顶部的"当前状态为：手柄/手套"始终与共享配置保持一致（文案很便宜，不必等页面可见）。
+        // 顶部「当前控制器」按钮与共享配置保持一致
         StatusPageView.SetHandRoleMode(ClaimHandRole);
+        UpdateCompactHandRoleButton();
         SyncUsbRuntimeReader();
         var leftDevice = ResolveDeviceForSide("left");
         var rightDevice = ResolveDeviceForSide("right");
@@ -6433,6 +6820,9 @@ public partial class MainWindow
         ImuPageView?.UpdatePoses(quatW, quatX, quatY, quatZ, quatSeen, quatAge,
             _imuSensorCount,
             _imuFrameUtc == DateTime.MinValue ? double.MaxValue : (DateTime.UtcNow - _imuFrameUtc).TotalSeconds);
+        ImuPageView?.UpdateCurlDiagnostics(_imuCurlRawDeg, _imuCurl, _imuCurlRangeDeg);
+
+        UpdateImuHandPreview();
         if (Interlocked.Exchange(ref _runtimeUiDirty, 0) == 0)
         {
             return;

@@ -12,6 +12,7 @@ public partial class MainWindow : Window
         if (ImuPageView is not null)
         {
             ImuPageView.CalibrationRequested += OnImuCalibrationRequested;
+            ImuPageView.ZeroRequested += OnImuZeroRequested;
         }
 
         if (FirmwarePageView is not null)
@@ -23,6 +24,68 @@ public partial class MainWindow : Window
             FirmwarePageView.ClearLogRequested += OnPanelClearLogRequested;
             FirmwarePageView.PinConfigModeRequested += OnPinConfigModeRequested;
             FirmwarePageView.PortModeSwitchRequested += OnPortModeSwitchRequested;
+        }
+    }
+
+    // ===== 自绘标题栏交互 =====
+
+    /// <summary>拖动标题栏移动窗口（避开按钮区域）。</summary>
+    private void OnTitleBarMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is System.Windows.Media.Visual visual
+            && FindAncestorButton(visual) is not null)
+        {
+            return; // 点在按钮上，不拖动
+        }
+
+        if (e.ClickCount == 2)
+        {
+            ToggleMaximize();   // 双击：最大化/还原
+            return;
+        }
+
+        DragMove();
+    }
+
+    private static System.Windows.Controls.Button? FindAncestorButton(DependencyObject? source)
+    {
+        while (source is not null and not System.Windows.Controls.Button)
+        {
+            source = System.Windows.Media.VisualTreeHelper.GetParent(source);
+        }
+
+        return source as System.Windows.Controls.Button;
+    }
+
+    private void OnMinimizeClick(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void OnMaximizeClick(object sender, RoutedEventArgs e)
+    {
+        ToggleMaximize();
+    }
+
+    private void OnCloseClick(object sender, RoutedEventArgs e)
+    {
+        Close(); // 复用 MainWindow_Closing 里的托盘/询问逻辑
+    }
+
+    private void ToggleMaximize()
+    {
+        WindowState = WindowState == WindowState.Maximized
+            ? WindowState.Normal
+            : WindowState.Maximized;
+        UpdateMaximizeButtonGlyph();
+    }
+
+    /// <summary>最大化时把图标切换为"还原"。</summary>
+    private void UpdateMaximizeButtonGlyph()
+    {
+        if (MaximizeButton is not null)
+        {
+            MaximizeButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE739";
         }
     }
 
@@ -49,6 +112,12 @@ public partial class MainWindow : Window
     private void OnStatusTabClick(object sender, RoutedEventArgs e)
     {
         NavigateToStatus();
+    }
+
+    /// <summary>顶部「当前控制器」按钮：与状态页原来的切换功能一致。</summary>
+    private async void OnToggleHandRoleModeClick(object sender, RoutedEventArgs e)
+    {
+        await ToggleHandRoleModeAsync();
     }
 
     private void OnLogTabClick(object sender, RoutedEventArgs e)

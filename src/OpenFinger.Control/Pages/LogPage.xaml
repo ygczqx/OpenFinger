@@ -42,13 +42,14 @@
                 </StackPanel>
             </Border>
 
-            <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="10" Background="{DynamicResource BrushCodeBg}" Padding="16,14">
+            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
                 <StackPanel>
-                    <TextBlock Text="原始日志" Foreground="White" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12" />
+                    <TextBlock Text="原始日志" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
                     <TextBox x:Name="RawLogTextBox"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Foreground="{DynamicResource BrushCodeText}"
+                             Background="{DynamicResource BrushInputReadonly}"
+                             BorderBrush="{DynamicResource BrushBorder}"
+                             BorderThickness="1"
+                             Foreground="{DynamicResource BrushText}"
                              IsReadOnly="True"
                              AcceptsReturn="True"
                              TextWrapping="Wrap"

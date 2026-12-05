@@ -1,7 +1,10 @@
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using MediaColor = System.Windows.Media.Color;
 using MediaColorConverter = System.Windows.Media.ColorConverter;
 
@@ -18,6 +21,13 @@ public static class ThemeManager
     private const string PersonalizeKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     private const string AppsUseLightThemeValue = "AppsUseLightTheme";
     private const int DwmwaUseImmersiveDarkMode = 20;
+
+    // SetWindowPos 的 Z 序锚点：短暂切到置顶再切回，触发真实的激活链变化，
+    // DWM 才会重新读取标题栏颜色属性（模拟消息 WM_NCACTIVATE 无效）
+    private static readonly IntPtr HWND_TOPMOST = new(-1);
+    private static readonly IntPtr HWND_NOTOPMOST = new(-2);
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOSIZE = 0x0001;
 
     private sealed record ThemePalette(
         string Bg,
@@ -142,6 +152,24 @@ public static class ThemeManager
         SliderThumbPressed: "#333333",
         Shadow: "#000000");
 
+    /// <summary>主题过渡动画时长。设为 TimeSpan.Zero 可关闭动画（立即切换）。</summary>
+    public static readonly TimeSpan ThemeTransitionDuration = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>是否已经应用过一次调色板。首次启动直接设色，不做动画。</summary>
+    private static bool _paletteInitialized;
+
+    /// <summary>记录已动画到目标的 brush，用于判断是否需要过渡。</summary>
+    private static readonly Dictionary<string, MediaColor> CurrentBrushColors = new(StringComparer.Ordinal);
+
+    /// <summary>本轮主题切换的目标色 / 起始色 / 起始时间 / 定时器。</summary>
+    private static readonly Dictionary<string, MediaColor> _animTo = new(StringComparer.Ordinal);
+    private static Dictionary<string, MediaColor> _animFrom = new(StringComparer.Ordinal);
+    private static DateTime _animStartUtc;
+    private static DispatcherTimer? _animTimer;
+
+    /// <summary>资源字典里那些可动画的 brush 实例（未冻结）。动画只改它们的 Color，不替换资源。</summary>
+    private static readonly Dictionary<string, SolidColorBrush> _animBrushes = new(StringComparer.Ordinal);
+
     public static OpenFingerResolvedTheme ApplyThemeMode(string? mode)
     {
         var resolved = Resolve(mode);
@@ -202,7 +230,15 @@ public static class ThemeManager
             }
 
             var useDark = Resolve(mode) == OpenFingerResolvedTheme.Dark ? 1 : 0;
-            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref useDark, sizeof(int));
+            var dwmResult = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref useDark, sizeof(int));
+
+            // DWM 缓存了标题栏颜色，只在真实激活状态变化时才重读。
+            // 模拟消息（WM_NCACTIVATE / SWP_FRAMECHANGED）都无效；短暂切到置顶再切回
+            // 会触发真实的 Z 序/激活链变化，标题栏随即按新属性重绘，且无可见闪烁。
+            var up = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            var down = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+
+            MainWindow.DebugLog("theme", $"ApplyWindowChrome: hwnd={hwnd}, useDark={useDark}, dwmResult={dwmResult}, up={up}, down={down}, mode={mode}");
         }
         catch
         {
@@ -290,6 +326,9 @@ public static class ThemeManager
         SetBrush("BrushNeutralText", palette.NeutralText);
         SetBrush("BrushSliderThumbHover", palette.SliderThumbHover);
         SetBrush("BrushSliderThumbPressed", palette.SliderThumbPressed);
+
+        // 启动渐变（首次直接设色，后续逐帧插值）
+        BeginBrushTransition();
     }
 
     private static bool IsSystemUsingDarkApps()
@@ -317,23 +356,130 @@ public static class ThemeManager
         Application.Current.Resources[key] = color;
     }
 
+    /// <summary>
+    /// 只记录 brush 的目标色，不立刻替换资源。真正的渐变由 BeginBrushTransition 逐帧插值完成。
+    /// 直接替换资源是已验证能驱动 DynamicResource 的方式，所以逐帧替换插值色一定能看到过渡。
+    /// </summary>
     private static void SetBrush(string key, string value)
+    {
+        var target = (MediaColor)MediaColorConverter.ConvertFromString(value)!;
+        _animTo[key] = target;
+    }
+
+    /// <summary>启动/重启主题色过渡：从当前色线性插到目标色，每帧替换资源。</summary>
+    private static void BeginBrushTransition()
     {
         if (Application.Current?.Resources is null)
         {
             return;
         }
 
-        var color = (MediaColor)MediaColorConverter.ConvertFromString(value)!;
+        // 首次：为每个 brush 建一个【未冻结】的常驻实例放进资源字典。
+        // 之后动画只改这些实例的 Color，不替换资源 → DynamicResource 绑定无需重建，顺滑无卡顿。
+        if (!_paletteInitialized)
+        {
+            _animBrushes.Clear();
+            foreach (var kv in _animTo)
+            {
+                var brush = new SolidColorBrush(kv.Value);   // 未冻结，可动画
+                Application.Current.Resources[kv.Key] = brush;
+                _animBrushes[kv.Key] = brush;
+                CurrentBrushColors[kv.Key] = kv.Value;
+            }
 
-        // Do not mutate an existing SolidColorBrush here. Brushes created from XAML
-        // resources may be frozen/read-only by WPF, and changing brush.Color can
-        // throw InvalidOperationException during startup or theme switching.
-        // Replacing the resource keeps DynamicResource bindings refreshable and
-        // avoids touching frozen brush instances.
-        Application.Current.Resources[key] = new SolidColorBrush(color);
+            _paletteInitialized = true;
+            return;
+        }
+
+        // 起点 = 每个 brush 的当前色（若正在动画，就是当时的中间色 → 平滑接续）
+        _animFrom = new Dictionary<string, MediaColor>(CurrentBrushColors, StringComparer.Ordinal);
+        foreach (var kv in _animTo)
+        {
+            if (!_animFrom.ContainsKey(kv.Key))
+            {
+                _animFrom[kv.Key] = kv.Value;
+            }
+        }
+
+        _animStartUtc = DateTime.UtcNow;
+
+        if (_animTimer is null)
+        {
+            _animTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(16)
+            };
+            _animTimer.Tick += OnAnimTick;
+        }
+
+        _animTimer.Start();
+    }
+
+    private static void OnAnimTick(object? sender, EventArgs e)
+    {
+        if (Application.Current?.Resources is null)
+        {
+            return;
+        }
+
+        var elapsed = DateTime.UtcNow - _animStartUtc;
+        var linear = Math.Clamp(elapsed.TotalMilliseconds / ThemeTransitionDuration.TotalMilliseconds, 0.0, 1.0);
+
+        // 缓入缓出（Cubic EaseInOut）：起止柔和、中段略快，比匀速更顺滑
+        var t = EaseInOutCubic(linear);
+
+        foreach (var kv in _animTo)
+        {
+            var from = _animFrom.TryGetValue(kv.Key, out var c) ? c : kv.Value;
+            var interpolated = LerpColor(from, kv.Value, t);
+            CurrentBrushColors[kv.Key] = interpolated;
+
+            // 只改常驻 brush 实例的 Color（不替换资源、不新建对象）→ 绑定不重建，顺滑
+            if (_animBrushes.TryGetValue(kv.Key, out var brush) && !brush.IsFrozen)
+            {
+                brush.Color = interpolated;
+            }
+            else
+            {
+                // 兜底：实例丢失/被冻结时才替换资源
+                Application.Current.Resources[kv.Key] = new SolidColorBrush(interpolated);
+            }
+        }
+
+        if (t >= 1)
+        {
+            _animTimer?.Stop();
+        }
+    }
+
+    /// <summary>Cubic 缓入缓出：首尾速度为零，中段平滑加速再减速。</summary>
+    private static double EaseInOutCubic(double t)
+    {
+        return t < 0.5
+            ? 4.0 * t * t * t
+            : 1.0 - Math.Pow(-2.0 * t + 2.0, 3.0) / 2.0;
+    }
+
+    /// <summary>颜色线性插值。</summary>
+    private static MediaColor LerpColor(MediaColor a, MediaColor b, double t)
+    {
+        return MediaColor.FromArgb(
+            (byte)Math.Round(a.A + (b.A - a.A) * t),
+            (byte)Math.Round(a.R + (b.R - a.R) * t),
+            (byte)Math.Round(a.G + (b.G - a.G) * t),
+            (byte)Math.Round(a.B + (b.B - a.B) * t));
     }
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int attributeValue, int attributeSize);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd,
+        IntPtr hWndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint flags);
 }

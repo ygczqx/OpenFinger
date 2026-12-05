@@ -257,6 +257,8 @@ extern int g_imuCount;
 extern bool g_tcaPresent;
 extern int g_imuSda[OPENFINGER_IMU_CHANNELS];
 extern int g_imuScl[OPENFINGER_IMU_CHANNELS];
+// 每颗 IMU 的连续 I2C 读失败次数，供 statusJson 上报（g_imu 定义在后面，这里单独放一个数组）
+extern uint32_t g_imuFail[OPENFINGER_IMU_CHANNELS];
 static void imuCalibrateBias();
 static void imuOnlyInit();
 static void imuSoftScan(int sda, int scl, String* out);
@@ -890,6 +892,13 @@ static String statusJson() {
   json += "\"";
   json += ",\"imu_mux\":";
   json += String(g_tcaPresent ? "true" : "false");
+  // 每颗 IMU 的连续读失败次数：>0 说明这根 I2C 链路当前有问题（线松、接触不良、干扰）
+  json += ",\"imu_fail\":\"";
+  for (uint8_t slot = 0; slot < OPENFINGER_IMU_CHANNELS; slot++) {
+    if (slot > 0) json += ",";
+    json += String(g_imuFail[slot]);
+  }
+  json += "\"";
 #else
   json += ",\"imu_only\":false";
   json += ",\"pot_only\":true";
@@ -1082,6 +1091,10 @@ static void loadRuntimeConfig() {
   }
 #endif
   imuHz = prefs.getInt("imu_hz", imuHz);
+  // 旧版本可能存过非法值；只接受当前支持的档位，其余回落到 50
+  if (imuHz != 30 && imuHz != 50 && imuHz != 100) {
+    imuHz = 50;
+  }
   prefs.end();
 
   recalculateAdcSchedule();
@@ -1197,7 +1210,18 @@ static bool applyAdcConfig(const String& query) {
   bool imuConfigChanged = false;
   if (imuSdaText.length() > 0) { imuSdaPin = imuSdaText.toInt(); imuConfigChanged = true; }
   if (imuSclText.length() > 0) { imuSclPin = imuSclText.toInt(); imuConfigChanged = true; }
-  if (imuHzText.length() > 0) { imuHz = imuHzText.toInt(); imuConfigChanged = true; }
+  if (imuHzText.length() > 0) {
+    const int requestedHz = imuHzText.toInt();
+    // IMU 固件支持的档位：30 / 50 / 100 Hz。
+    // 30 Hz 显著降低 Wi-Fi 发射次数和软件 I2C 忙等占比，用于降温。
+    if (requestedHz == 30 || requestedHz == 50 || requestedHz == 100) {
+      imuHz = requestedHz;
+    } else {
+      setStatus("error", "imu_hz must be 30/50/100");
+      return false;
+    }
+    imuConfigChanged = true;
+  }
   if (imuSerialText.length() > 0) { imuSerialDebug = imuSerialText.toInt() != 0; }
 
   if (imuMapText.length() > 0) {
@@ -2064,6 +2088,7 @@ int g_imuCount = 0;
 bool g_tcaPresent = false;
 int g_imuSda[OPENFINGER_IMU_CHANNELS] = {-1, -1, -1, -1, -1, -1};
 int g_imuScl[OPENFINGER_IMU_CHANNELS] = {-1, -1, -1, -1, -1, -1};
+uint32_t g_imuFail[OPENFINGER_IMU_CHANNELS] = {0, 0, 0, 0, 0, 0};
 static uint32_t g_qSeq = 0;
 static uint32_t g_qNextMs = 0;
 
@@ -2072,10 +2097,21 @@ static inline void si2cDelay() { delayMicroseconds(4); }
 
 static inline void sdaHigh(int pin) { pinMode(pin, INPUT_PULLUP); }
 static inline void sdaLow(int pin) { digitalWrite(pin, LOW); pinMode(pin, OUTPUT); }
-static inline void sclHigh(int pin) { digitalWrite(pin, HIGH); pinMode(pin, OUTPUT); }
-static inline void sclLow(int pin) { digitalWrite(pin, LOW); pinMode(pin, OUTPUT); }
+
+// SCL 只由主机驱动、从不回读，所以方向在事务开始时设一次就够了。
+// 原来每个 bit 都要 pinMode 两次，ESP32 上一次 pinMode 约 4us，
+// 6 颗 IMU × 126 bit × 2 次 = 1512 次，是循环跑不满 50Hz 的主要开销。
+static inline void sclLow(int pin) { digitalWrite(pin, LOW); }
+static inline void sclHigh(int pin) { digitalWrite(pin, HIGH); }
+
+// 每个事务开始前统一把 SCL 设成输出
+static inline void si2cPrepareScl(int scl) {
+  digitalWrite(scl, HIGH);
+  pinMode(scl, OUTPUT);
+}
 
 static void si2cStart(int sda, int scl) {
+  si2cPrepareScl(scl);
   sdaHigh(sda);
   sclHigh(scl);
   si2cDelay();
@@ -2148,6 +2184,10 @@ static uint8_t si2cReadByte(int sda, int scl, bool sendAck) {
 }
 
 static void si2cUnlockBus(int sda, int scl) {
+  // 从机可能把 SDA 拉死在低电平：先释放 SDA，再补 9 个时钟把它顶出当前字节，
+  // 最后补一个 STOP。少了 si2cPrepareScl，sclLow/sclHigh 只是改电平、引脚不是输出，
+  // 总线就永远解不开。
+  si2cPrepareScl(scl);
   sdaHigh(sda);
   for (int i = 0; i < 9; i++) {
     sclLow(scl);
@@ -2268,6 +2308,21 @@ static void attitudeUpdate(ImuAxisState* s, float ax, float ay, float az,
 // ---------------- 初始化 / 采样 ----------------
 static bool imuInitSlot(uint8_t slot) {
   ImuAxisState* s = &g_imu[slot];
+
+  // 重新初始化时要把已融合的姿态和零偏保留下来。
+  // 软复位只能重置芯片寄存器，物理姿态并没有改变；
+  // 如果把四元数清成单位四元数，yaw 会立刻归零（它不可观测，全靠积分维持），
+  // 于是 rel = conj(手背) ⊗ 手指 会出现一个巨大的整体偏移 ——
+  // 表现为"手指伸直却显示弯曲"。手背那颗被重置时，五根手指会一起偏。
+  const bool hadPose = s->present;
+  const float keepW = s->qw;
+  const float keepX = s->qx;
+  const float keepY = s->qy;
+  const float keepZ = s->qz;
+  const float keepBiasX = s->gbias[0];
+  const float keepBiasY = s->gbias[1];
+  const float keepBiasZ = s->gbias[2];
+
   s->present = false;
   s->sda = g_imuSda[slot];
   s->scl = g_imuScl[slot];
@@ -2317,7 +2372,24 @@ static bool imuInitSlot(uint8_t slot) {
 
   s->present = true;
   s->roll = s->pitch = s->yaw = 0.0f;
-  s->qw = 1.0f; s->qx = 0.0f; s->qy = 0.0f; s->qz = 0.0f;
+
+  if (hadPose) {
+    // 保留原姿态与零偏：重新配置寄存器不该改变融合状态
+    s->qw = keepW;
+    s->qx = keepX;
+    s->qy = keepY;
+    s->qz = keepZ;
+    s->gbias[0] = keepBiasX;
+    s->gbias[1] = keepBiasY;
+    s->gbias[2] = keepBiasZ;
+  } else {
+    // 首次上电：从单位四元数开始，由加速度计收敛 roll/pitch
+    s->qw = 1.0f;
+    s->qx = 0.0f;
+    s->qy = 0.0f;
+    s->qz = 0.0f;
+  }
+
   s->lastMs = millis();
   s->lastMicros = micros();
   s->failCount = 0;
@@ -2351,8 +2423,36 @@ static void imuUpdateSlot(uint8_t slot) {
   uint8_t raw[12];
   if (!si2cReadRegs(s->sda, s->scl, s->addr, 0x0C, raw, 12)) {
     s->failCount++;
+    g_imuFail[slot] = s->failCount;
+
+    // 读取失败必须能自愈：线材弯折/接触抖动会让从机在中途拉住 SDA，
+    // 之后每次读都失败。原来只累加 failCount、没有任何恢复动作，
+    // 这颗 IMU 就永久失联到重启为止。
+    if (s->failCount == 3) {
+      // 第一次补救：补 9 个时钟把总线解开
+      si2cUnlockBus(s->sda, s->scl);
+    } else if (s->failCount == 10) {
+      // 还不行就重新上电配置这颗（软复位 + 重新设量程/输出率）
+      if (!imuInitSlot(slot)) {
+        Serial.printf("IMU: slot%d reinit failed\n", slot);
+      } else {
+        Serial.printf("IMU: slot%d reinitialized after I2C failures\n", slot);
+      }
+    } else if (s->failCount >= 40) {
+      // 连续失败太久，先给总线一个干净状态，下轮再试
+      si2cUnlockBus(s->sda, s->scl);
+      s->failCount = 10;
+      g_imuFail[slot] = s->failCount;
+    }
+
     return;
   }
+
+  // 读成功就清零：只关心"连续"失败，偶发一次不该触发重置
+  if (s->failCount > 0) {
+    s->failCount = 0;
+  }
+  g_imuFail[slot] = 0;
 
   const int16_t gx = (int16_t)((raw[1] << 8) | raw[0]);
   const int16_t gy = (int16_t)((raw[3] << 8) | raw[2]);
@@ -2400,18 +2500,28 @@ static void imuUpdateSlot(uint8_t slot) {
   const float gyr_ = gy_raw - s->gbias[1];
   const float gzr = gz_raw - s->gbias[2];
 
-  // 运行时零偏重标：连续静止（补偿后的陀螺模长 < 0.05 rad/s ≈ 3°/s）约 2 秒后，
-  // 用当前读数缓慢更新 gbias，抵消温度变化带来的漂移。
-  const float gyroMag = sqrtf(gxr * gxr + gyr_ * gyr_ + gzr * gzr);
-  if (gyroMag < 0.05f) {
+  // 运行时零偏重标。
+  //
+  // 旧实现的死锁：用「已经减掉 gbias 的 gxr」判断静止（gyroMag < 0.05 rad/s），
+  // 但如果上电标定残留的零偏本身就 > 3°/s，gyroMag 永远超阈值 →
+  // stillCount 一直被清零 → gbias 永远得不到更新 → yaw 一直漂（实测五指 1~3°/s）。
+  //
+  // 新实现：静止判定改用加速度计。加速度计有重力参考，可靠得多；
+  // 只要 |a| 接近 1g 且变化很小，就认定设备静止，此时无条件把 gbias 往原始读数拉。
+  const float accMag = sqrtf((axg * axg) + (ayg * ayg) + (azg * azg));
+  const bool accStable = accMag > 0.9f && accMag < 1.1f;
+  if (accStable) {
     if (s->stillCount < 2000) {
       s->stillCount++;
     }
   } else {
     s->stillCount = 0;
   }
+
   if (s->stillCount >= 100) {
-    const float k = 0.002f;
+    // k=0.01：约 100 帧（2 秒）吃掉 63% 的残余零偏，比原来 0.002 快 5 倍。
+    // 注意这里用 gx_raw（未减零偏）当目标值 —— 这正是要消除的偏差本身。
+    const float k = 0.01f;
     s->gbias[0] += (gx_raw - s->gbias[0]) * k;
     s->gbias[1] += (gy_raw - s->gbias[1]) * k;
     s->gbias[2] += (gz_raw - s->gbias[2]) * k;
@@ -2617,8 +2727,10 @@ void loop() {
   handleWifiLink();
 
 #if OPENFINGER_IMU_ONLY
-  // 过热保护：传感器绝对精度差，所以不看绝对温度，只看"比开机基线高多少"。
-  // 高 50℃ 停 IMU 采样，回落到高 40℃ 再恢复（留 10℃ 迟滞）。
+  // 过热保护：传感器绝对精度差，所以主要看"比开机基线高多少"。
+  // 但必须再加一条绝对上限：如果开机时芯片已经是热的（例如刚刷完固件、
+  // 或之前一直在流数据），基线本身就很高，+50℃ 的门槛永远够不到，
+  // 保护等于失效（实测开机基线 105℃ 时 hotLimit 变成 155℃，永不触发）。
   static uint32_t lastTempCheckMs = 0;
   static bool overheated = false;
   static int baselineTempC = INT_MIN;
@@ -2630,8 +2742,10 @@ void loop() {
         baselineTempC = chipTemp;
       }
 
-      const int hotLimit = baselineTempC + 50;
-      const int coolLimit = baselineTempC + 40;
+      // 相对基线 +40℃ 或绝对 90℃，两者任一满足就降载
+      const int hotLimit = min(baselineTempC + 40, 90);
+      // 回落到 80℃ 以下、且低于基线 +30℃ 再恢复（留 10℃ 迟滞）
+      const int coolLimit = min(baselineTempC + 30, 80);
       if (!overheated && chipTemp >= hotLimit) {
         overheated = true;
         Serial.printf("THERMAL: %d C (baseline %d C), IMU polling paused\n", chipTemp, baselineTempC);

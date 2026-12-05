@@ -47,11 +47,16 @@ public partial class PreviewPage : UserControl
         "preview_camera.json");
 
     private Point3D _target = new(0, 0, 0);
-    private double _distance = 1.0;
-    private double _yaw = 180;
-    private double _pitch = 90;
+    private double _distance = 0.9;
+    private double _yaw;
+    private double _pitch;
 
-    // 默认视角：yaw 180 / pitch 90 / 距离 1（pitch 90 时不再自动取景）
+    // 用户看到的 yaw/pitch 是「相对基准」的偏移：基准 = 原 yaw 180 / pitch 90。
+    // 启动时偏移为 0/0，画面就是原来那个正对掌心的视角。
+    private const double BaseYawDeg = 180.0;
+    private const double BasePitchDeg = 90.0;
+
+    // 默认视角：yaw 0 / pitch 0 / 距离 0.9（pitch 90 时不再自动取景）
     private bool _hasSavedCamera = true;
     private bool _dragging;
     private Point _lastMouse;
@@ -562,8 +567,9 @@ public partial class PreviewPage : UserControl
 
     private void UpdateCamera()
     {
-        var yaw = _yaw * Math.PI / 180.0;
-        var pitch = _pitch * Math.PI / 180.0;
+        // 显示的 yaw/pitch 是相对基准的偏移，实际相机角度 = 基准 + 偏移
+        var yaw = (_yaw + BaseYawDeg) * Math.PI / 180.0;
+        var pitch = (_pitch + BasePitchDeg) * Math.PI / 180.0;
         var position = new Point3D(
             _target.X + (_distance * Math.Cos(pitch) * Math.Sin(yaw)),
             _target.Y + (_distance * Math.Sin(pitch)),
@@ -615,10 +621,19 @@ public partial class PreviewPage : UserControl
             }
 
             var root = System.Text.Json.JsonDocument.Parse(File.ReadAllText(CameraSettingsPath)).RootElement;
+
+            // 存档里的 yaw/pitch 有两种可能：旧版存的是绝对角（基准 180/90），
+            // 新版存的是相对偏移。用一个 "base" 字段区分：
+            //   没有 base        → 旧存档，减掉基准换算成偏移
+            //   base = 2         → 新存档，直接是偏移
+            var legacy = !root.TryGetProperty("base", out _);
+
             if (root.TryGetProperty("yaw", out var yaw))
             {
-                _yaw = NormalizeYaw(yaw.GetDouble());
+                var value = yaw.GetDouble();
+                _yaw = NormalizeAngle(legacy ? value - BaseYawDeg : value);
             }
+
             _hasSavedCamera = true;
 
             if (root.TryGetProperty("pitch", out var pitch))
@@ -626,7 +641,7 @@ public partial class PreviewPage : UserControl
                 var savedPitch = pitch.GetDouble();
                 if (double.IsFinite(savedPitch))
                 {
-                    _pitch = savedPitch;
+                    _pitch = NormalizeAngle(legacy ? savedPitch - BasePitchDeg : savedPitch);
                 }
             }
 
@@ -653,6 +668,7 @@ public partial class PreviewPage : UserControl
 
             var invariant = System.Globalization.CultureInfo.InvariantCulture;
             var json = "{" + Environment.NewLine
+                + "  \"base\": 2," + Environment.NewLine
                 + "  \"yaw\": " + _yaw.ToString("0.###", invariant) + "," + Environment.NewLine
                 + "  \"pitch\": " + _pitch.ToString("0.###", invariant) + "," + Environment.NewLine
                 + "  \"distance\": " + _distance.ToString("0.####", invariant) + Environment.NewLine
@@ -672,36 +688,38 @@ public partial class PreviewPage : UserControl
         }
 
         var now = e.GetPosition(HandHost);
-        _yaw = NormalizeYaw(_yaw + ((now.X - _lastMouse.X) * 0.4));
-        // pitch 解除限制：不再夹到 ±85，可以一路转到俯视、仰视、倒过来看
-        _pitch -= (now.Y - _lastMouse.Y) * 0.4;
+        _yaw = NormalizeAngle(_yaw + ((now.X - _lastMouse.X) * 0.4));
+        // pitch 不夹到 ±85，可以一路转到俯视、仰视、倒过来看；
+        // 但超过 ±360 时同样归零（360° 与 0° 是同一朝向，归零不会跳变）。
+        _pitch = NormalizeAngle(_pitch - ((now.Y - _lastMouse.Y) * 0.4));
         _lastMouse = now;
         UpdateCamera();
         UpdateCameraText();
     }
 
     /// <summary>
-    /// yaw 超过 ±360 时回到 0 继续累加。360° 与 0° 是同一个朝向，所以归零不会让画面跳变。
+    /// yaw / pitch 超过 ±360 时回到 0 继续累加。
+    /// 360° 与 0° 是同一个朝向，所以归零不会让画面跳变。
     /// 用循环而不是取模，快速拖动时也能一次修完。
     /// </summary>
-    private static double NormalizeYaw(double yaw)
+    private static double NormalizeAngle(double angle)
     {
-        if (!double.IsFinite(yaw))
+        if (!double.IsFinite(angle))
         {
             return 0;
         }
 
-        while (yaw > 360.0)
+        while (angle > 360.0)
         {
-            yaw -= 360.0;
+            angle -= 360.0;
         }
 
-        while (yaw < -360.0)
+        while (angle < -360.0)
         {
-            yaw += 360.0;
+            angle += 360.0;
         }
 
-        return yaw;
+        return angle;
     }
 
     private void OnHandMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)

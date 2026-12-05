@@ -136,30 +136,12 @@ public static class HandPose
     /// </summary>
     public static (Vector3D X, Vector3D Y, Vector3D Z, Point3D Wrist) HandBasis(bool right)
     {
-        var local = Evaluate(right, Array.Empty<float>());
-        var world = new Mat4[BoneCount];
-        var localMatrices = new Mat4[BoneCount];
-        for (var bone = 0; bone < BoneCount; bone++)
-        {
-            var q = local[bone].Rotation;
-            var p = local[bone].Position;
-            localMatrices[bone] = Mat4.FromQuaternionTranslation(q.X, q.Y, q.Z, q.W, p.X, p.Y, p.Z);
-        }
+        var world = ComputeRestWorld(right);
 
-        for (var bone = 0; bone < BoneCount; bone++)
-        {
-            var parent = Parent[bone];
-            world[bone] = parent < 0
-                ? localMatrices[bone]
-                : Mat4.Multiply(world[parent], localMatrices[bone]);
-        }
-
-        static Vector3D Position(Mat4 m) => new(m[0, 3], m[1, 3], m[2, 3]);
-
-        var wrist = Position(world[1]);
-        var middleTip = Position(world[14]);
-        var indexMeta = Position(world[6]);
-        var pinkyMeta = Position(world[21]);
+        var wrist = PositionOf(world[1]);
+        var middleTip = PositionOf(world[14]);
+        var indexMeta = PositionOf(world[6]);
+        var pinkyMeta = PositionOf(world[21]);
 
         var y = middleTip - wrist;
         var across = indexMeta - pinkyMeta;
@@ -185,6 +167,46 @@ public static class HandPose
         z.Normalize();
         return (x, y, z, new Point3D(wrist.X, wrist.Y, wrist.Z));
     }
+
+    /// <summary>
+    /// 中指指根（MiddleFinger1 起点，即掌指关节 / 指根）在模型空间的位置。
+    /// 取的是掌骨末端，手指弯曲时它跟着手掌走、不会被手指姿态带偏，适合当预览的旋转中心。
+    /// </summary>
+    public static Point3D MiddleFingerRoot(bool right)
+    {
+        var world = ComputeRestWorld(right);
+        var p = PositionOf(world[MiddleFingerRootBone]);
+        return new Point3D(p.X, p.Y, p.Z);
+    }
+
+    /// <summary>中指指根的骨骼序号（MiddleFinger1，近节指骨起点）。</summary>
+    public const int MiddleFingerRootBone = 12;
+
+    /// <summary>张开姿态下的世界矩阵（静止参考姿态）。</summary>
+    private static Mat4[] ComputeRestWorld(bool right)
+    {
+        var local = Evaluate(right, Array.Empty<float>());
+        var world = new Mat4[BoneCount];
+        var localMatrices = new Mat4[BoneCount];
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            var q = local[bone].Rotation;
+            var p = local[bone].Position;
+            localMatrices[bone] = Mat4.FromQuaternionTranslation(q.X, q.Y, q.Z, q.W, p.X, p.Y, p.Z);
+        }
+
+        for (var bone = 0; bone < BoneCount; bone++)
+        {
+            var parent = Parent[bone];
+            world[bone] = parent < 0
+                ? localMatrices[bone]
+                : Mat4.Multiply(world[parent], localMatrices[bone]);
+        }
+
+        return world;
+    }
+
+    private static Vector3D PositionOf(Mat4 m) => new(m[0, 3], m[1, 3], m[2, 3]);
 
     public static Matrix3D ToMatrix(BonePose pose)
     {

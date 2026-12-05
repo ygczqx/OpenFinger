@@ -72,6 +72,9 @@ public partial class MainWindow
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)
     {
+        // 自绘标题栏：同步最大化/还原图标
+        UpdateMaximizeButtonGlyph();
+
         if (WindowState != WindowState.Minimized || _isHiddenToTray)
         {
             return;
@@ -146,6 +149,11 @@ public partial class MainWindow
     {
         if (!_config.Ui.Window.RememberBounds)
         {
+            // 不记住位置：手动放到主屏工作区中心（不用 WindowStartupLocation=CenterScreen，
+            // 它会在窗口创建时覆盖显式设置的 Left/Top，导致"记住位置"失效）。
+            var work = SystemParameters.WorkArea;
+            Left = work.Left + (work.Width - Width) / 2;
+            Top = work.Top + (work.Height - Height) / 2;
             return;
         }
 

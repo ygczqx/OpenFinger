@@ -4,6 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:pages="clr-namespace:OpenFinger.Control.Pages"
+        xmlns:shell="clr-namespace:System.Windows.Shell"
         mc:Ignorable="d"
         Title="OpenFinger"
         Width="1360"
@@ -17,14 +18,52 @@
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
         Icon="Assets/OpenFinger.png">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      ResizeBorderThickness="6"
+                      GlassFrameThickness="0"
+                      CornerRadius="0"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
     <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="34" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="228" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
+        <!-- 自绘标题栏：绑主题色，切换主题时即时变色 -->
+        <Border x:Name="TitleBarBorder"
+                Grid.Row="0" Grid.ColumnSpan="2"
+                Background="{DynamicResource BrushPanel}"
+                BorderBrush="{DynamicResource BrushBorder}"
+                BorderThickness="0,0,0,1"
+                MouseLeftButtonDown="OnTitleBarMouseLeftButtonDown">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Image Source="Assets/OpenFinger.png" Width="16" Height="16" Margin="0,0,8,0" />
+                    <TextBlock Text="OpenFinger" Foreground="{DynamicResource BrushText}" FontSize="12.5" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButtonStyle}"
+                            Content="&#xE949;" Click="OnMinimizeClick" ToolTip="最小化" />
+                    <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButtonStyle}"
+                            Content="&#xE739;" Click="OnMaximizeClick" ToolTip="最大化" />
+                    <Button x:Name="CloseButton" Style="{StaticResource TitleBarCloseButtonStyle}"
+                            Content="&#xE8BB;" Click="OnCloseClick" ToolTip="关闭" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <Border x:Name="SidebarBorder"
-                Grid.Column="0"
+                Grid.Row="1" Grid.Column="0"
                 Background="{DynamicResource BrushPanel}"
                 BorderBrush="{DynamicResource BrushBorder}"
                 BorderThickness="0,0,1,0"
@@ -92,7 +131,7 @@
             </Grid>
         </Border>
 
-        <Grid Grid.Column="1">
+        <Grid Grid.Row="1" Grid.Column="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -155,13 +194,19 @@
                                            FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                            <TextBlock Text="当前控制器："
+                                       Foreground="{DynamicResource BrushSubText}"
+                                       FontSize="11.5"
+                                       VerticalAlignment="Center" />
+                            <Button x:Name="CompactHandRoleButton"
+                                    Style="{StaticResource ControllerRoleButtonStyle}"
+                                    Content="手套"
+                                    VerticalAlignment="Center"
+                                    Click="OnToggleHandRoleModeClick"
+                                    ToolTip="点击切换右手角色：手套 / 手柄" />
+                        </StackPanel>
                     </StackPanel>
-
-                    <Button Grid.Column="1"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            Content="状态"
-                            Width="84"
-                            Click="OnStatusTabClick" />
                 </Grid>
             </Border>
 
@@ -181,7 +226,7 @@
         </Grid>
 
         <Grid x:Name="StartupIntroOverlay"
-              Grid.ColumnSpan="2"
+              Grid.RowSpan="2" Grid.ColumnSpan="2"
               Panel.ZIndex="40"
               Visibility="Visible"
               Opacity="1"

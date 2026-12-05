@@ -32,9 +32,9 @@ FIRMWARE_TARGETS: dict[str, tuple[Path, str]] = {
 FIRMWARE_PACKAGES_DIR = GUI_DIR / "FirmwarePackages"
 FIRMWARE_PACKAGE_ENVS: dict[str, tuple[Path, str]] = {
     "esp32s3-supermini-pot-0.3.5": (ROOT / "src" / "firmware" / "esp32s3", "esp32-s3-devkitc-1"),
-    "esp32s3-supermini-imu-0.1.3": (ROOT / "src" / "firmware" / "esp32s3", "esp32s3-imu"),
+    "esp32s3-supermini-imu-0.1.4": (ROOT / "src" / "firmware" / "esp32s3", "esp32s3-imu"),
     "esp32c3-supermini-pot-0.3.5": (ROOT / "src" / "firmware" / "esp32c3", "esp32-c3-dev-module"),
-    "esp32c3-supermini-imu-0.1.3": (ROOT / "src" / "firmware" / "esp32c3", "esp32c3-imu"),
+    "esp32c3-supermini-imu-0.1.4": (ROOT / "src" / "firmware" / "esp32c3", "esp32c3-imu"),
 }
 PACKAGE_NATIVE_TOOLS = (
     "openfinger_service.exe",

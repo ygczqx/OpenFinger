@@ -8,118 +8,287 @@
              Background="{DynamicResource BrushBg}"
              Style="{StaticResource PageTransitionStyle}">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="40,36,40,36" MaxWidth="1080">
+        <StackPanel Margin="40,36,40,36" MaxWidth="1360">
             <controls:PageHeader x:Name="ImuHeader"
                                 Title="IMU"
                                 Description="六颗 BMI160 的姿态：手背为参考，五指为相对手背的弯折。" />
 
-            <Border Style="{StaticResource CardBorderStyle}" Padding="24">
-                <StackPanel>
-                    <Grid Margin="0,0,0,14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="姿态（互补滤波）" Style="{StaticResource SectionTitleStyle}" Margin="0" />
-                        <TextBlock x:Name="QuatStatusText"
-                                   Grid.Column="1"
-                                   Text="等待数据…"
-                                   Foreground="{DynamicResource BrushSubText}"
-                                   FontSize="12.5"
-                                   VerticalAlignment="Center" />
-                    </Grid>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="20" />
+                    <ColumnDefinition Width="440" />
+                </Grid.ColumnDefinitions>
 
-                    <Grid Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="86" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
+                <!-- 左：单手预览 + 校准 -->
+                <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="24">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="单手预览" Style="{StaticResource SectionTitleStyle}" Margin="0" />
+                            <Button x:Name="BendModeButton"
+                                    Grid.Column="1"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Content="单向弯曲"
+                                    MinWidth="88"
+                                    Height="30"
+                                    Margin="0,0,8,0"
+                                    Padding="12,0"
+                                    ToolTip="单向弯曲：只输出弯折，手指不会左右摇晃。点击切换为全向活动。"
+                                    Click="OnBendModeClick" />
+                            <Button x:Name="HandSwitchButton"
+                                    Grid.Column="2"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Content="右手"
+                                    MinWidth="76"
+                                    Height="30"
+                                    Padding="12,0"
+                                    ToolTip="点击切换预览左手 / 右手"
+                                    Click="OnHandSwitchClick" />
+                        </Grid>
 
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="位置" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
-                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Roll" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
-                        <TextBlock Grid.Row="0" Grid.Column="2" Text="Pitch" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
-                        <TextBlock Grid.Row="0" Grid.Column="3" Text="Yaw" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <Border Height="430"
+                                Background="{DynamicResource BrushInputReadonly}"
+                                BorderBrush="{DynamicResource BrushBorder}"
+                                BorderThickness="1"
+                                CornerRadius="10">
+                            <controls:HandPreview3D x:Name="HandPreview" />
+                        </Border>
 
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="手背" Style="{StaticResource InputLabelStyle}" />
-                        <TextBlock x:Name="HandRollText" Grid.Row="1" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="HandPitchText" Grid.Row="1" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="HandYawText" Grid.Row="1" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="拇指" Style="{StaticResource InputLabelStyle}" />
-                        <TextBlock x:Name="ThumbRollText" Grid.Row="2" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="ThumbPitchText" Grid.Row="2" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="ThumbYawText" Grid.Row="2" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="食指" Style="{StaticResource InputLabelStyle}" />
-                        <TextBlock x:Name="IndexRollText" Grid.Row="3" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="IndexPitchText" Grid.Row="3" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="IndexYawText" Grid.Row="3" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="中指" Style="{StaticResource InputLabelStyle}" />
-                        <TextBlock x:Name="MiddleRollText" Grid.Row="4" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="MiddlePitchText" Grid.Row="4" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="MiddleYawText" Grid.Row="4" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="无名指" Style="{StaticResource InputLabelStyle}" />
-                        <TextBlock x:Name="RingRollText" Grid.Row="5" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="RingPitchText" Grid.Row="5" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="RingYawText" Grid.Row="5" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-
-                        <TextBlock Grid.Row="6" Grid.Column="0" Text="小指" Style="{StaticResource InputLabelStyle}" />
-                        <TextBlock x:Name="PinkyRollText" Grid.Row="6" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="PinkyPitchText" Grid.Row="6" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                        <TextBlock x:Name="PinkyYawText" Grid.Row="6" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
-                    </Grid>
-
-                    <TextBlock x:Name="QuatText"
-                               Text="q = (1.0000, 0.0000, 0.0000, 0.0000)"
-                               Foreground="{DynamicResource BrushSubText}"
-                               FontSize="12.5"
-                               TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource CardBorderStyle}" Padding="24" Margin="0,16,0,0">
-                <StackPanel>
-                    <TextBlock Text="IMU 校准" Style="{StaticResource SectionTitleStyle}" Margin="0" />
-                    <TextBlock x:Name="CalibrationSummaryText"
-                               Text="未校准：弯曲量按连接后的自动基线换算。"
-                               Foreground="{DynamicResource BrushSubText}"
-                               FontSize="12.5"
-                               TextWrapping="Wrap"
-                               Margin="0,8,0,0" />
-                    <TextBlock x:Name="CalibrationStepText"
-                               Text=""
-                               Foreground="{DynamicResource BrushText}"
-                               FontSize="13.5"
-                               TextWrapping="Wrap"
-                               Margin="0,10,0,0"
-                               Visibility="Collapsed" />
-                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                        <Button x:Name="ImuCalibrateButton"
-                                Style="{StaticResource PrimaryButtonStyle}"
-                                Content="开始校准"
-                                MinWidth="120"
-                                Click="OnCalibrateClick" />
-                        <TextBlock Text="三次采样：手指伸直 → 握拳 → 五指张开（只校准有 IMU 数据的手指）"
+                        <TextBlock Text="预览只使用 IMU 数据源；拖拽旋转视角，滚轮缩放。琥珀色为手背参考点，青色为指尖骨段。"
                                    Foreground="{DynamicResource BrushSubText}"
                                    FontSize="12"
-                                   VerticalAlignment="Center"
-                                   Margin="14,0,0,0" />
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Margin="0,10,0,0" />
+
+                        <!-- 校准：紧贴预览下方，边看手势边操作 -->
+                        <Border Background="{DynamicResource BrushInputReadonly}"
+                                BorderBrush="{DynamicResource BrushBorder}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="18,16"
+                                Margin="0,16,0,0">
+                            <StackPanel>
+                                <TextBlock Text="IMU 校准" Style="{StaticResource SectionTitleStyle}" Margin="0" />
+                                <TextBlock x:Name="CalibrationSummaryText"
+                                           Text="未校准：弯曲量按连接后的自动基线换算。"
+                                           Foreground="{DynamicResource BrushSubText}"
+                                           FontSize="12.5"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0" />
+                                <TextBlock x:Name="CalibrationStepText"
+                                           Text=""
+                                           Foreground="{DynamicResource BrushText}"
+                                           FontSize="13.5"
+                                           TextWrapping="Wrap"
+                                           Margin="0,10,0,0"
+                                           Visibility="Collapsed" />
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button x:Name="ImuCalibrateButton"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            Content="开始校准"
+                                            MinWidth="120"
+                                            Click="OnCalibrateClick" />
+                                    <Button x:Name="ImuZeroButton"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Content="伸直归零"
+                                            MinWidth="96"
+                                            Margin="10,0,0,0"
+                                            ToolTip="保持五指伸直点一下：把当前姿态设为伸直参考，消掉累积漂移，不用重做完整校准"
+                                            Click="OnZeroClick" />
+                                </StackPanel>
+                                <TextBlock Text="三次采样：手指伸直 → 握拳 → 五指张开（只校准有 IMU 数据的手指）"
+                                           Foreground="{DynamicResource BrushSubText}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Margin="0,10,0,0" />
+                                <TextBlock Text="「伸直归零」只更新伸直参考，弯曲轴和量程不变；用于快速消除漂移。"
+                                           Foreground="{DynamicResource BrushSubText}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
+                </Border>
+
+                <!-- 右：姿态数据 + 弯曲诊断 -->
+                <StackPanel Grid.Column="2">
+                    <Border Style="{StaticResource CardBorderStyle}" Padding="24">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="姿态（互补滤波）" Style="{StaticResource SectionTitleStyle}" Margin="0" />
+                                <TextBlock x:Name="QuatStatusText"
+                                           Grid.Column="1"
+                                           Text="等待数据…"
+                                           Foreground="{DynamicResource BrushSubText}"
+                                           FontSize="12.5"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="72" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="位置" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="Roll" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="Pitch" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                                <TextBlock Grid.Row="0" Grid.Column="3" Text="Yaw" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="手背" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="HandRollText" Grid.Row="1" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="HandPitchText" Grid.Row="1" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="HandYawText" Grid.Row="1" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="拇指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="ThumbRollText" Grid.Row="2" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="ThumbPitchText" Grid.Row="2" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="ThumbYawText" Grid.Row="2" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="食指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="IndexRollText" Grid.Row="3" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="IndexPitchText" Grid.Row="3" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="IndexYawText" Grid.Row="3" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="中指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="MiddleRollText" Grid.Row="4" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="MiddlePitchText" Grid.Row="4" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="MiddleYawText" Grid.Row="4" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="无名指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="RingRollText" Grid.Row="5" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="RingPitchText" Grid.Row="5" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="RingYawText" Grid.Row="5" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="小指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="PinkyRollText" Grid.Row="6" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="PinkyPitchText" Grid.Row="6" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="PinkyYawText" Grid.Row="6" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                            </Grid>
+
+                            <!-- 六颗 IMU 的原始四元数 (w, x, y, z)。
+                                 (1,0,0,0) 是单位四元数 = 没有任何旋转，
+                                 通常是上电初值或该通道还没收到数据。 -->
+                            <TextBlock Text="四元数 (w, x, y, z)"
+                                       Foreground="{DynamicResource BrushSubText}"
+                                       FontSize="12"
+                                       Margin="0,12,0,6" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="72" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="手背" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="HandQuatText" Grid.Row="0" Grid.Column="1" Text="-" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="拇指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="ThumbQuatText" Grid.Row="1" Grid.Column="1" Text="-" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="食指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="IndexQuatText" Grid.Row="2" Grid.Column="1" Text="-" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="中指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="MiddleQuatText" Grid.Row="3" Grid.Column="1" Text="-" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="无名指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="RingQuatText" Grid.Row="4" Grid.Column="1" Text="-" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="小指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="PinkyQuatText" Grid.Row="5" Grid.Column="1" Text="-" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource BrushSubText}" />
+                            </Grid>
+
+                            <!-- 弯曲诊断：raw=当前弯曲角, curl=归一化弯曲量, range=自适应量程 -->
+                            <TextBlock Text="弯曲诊断（实时）"
+                                       Style="{StaticResource SectionTitleStyle}"
+                                       Margin="0,16,0,8" />
+                            <Grid Margin="0,0,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="72" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="手指" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="raw°" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" />
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="curl" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" />
+                                <TextBlock Grid.Row="0" Grid.Column="3" Text="range°" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="拇指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="ThumbRawText" Grid.Row="1" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="ThumbCurlText" Grid.Row="1" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="ThumbRangeText" Grid.Row="1" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="食指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="IndexRawText" Grid.Row="2" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="IndexCurlText" Grid.Row="2" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="IndexRangeText" Grid.Row="2" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="中指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="MiddleRawText" Grid.Row="3" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="MiddleCurlText" Grid.Row="3" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="MiddleRangeText" Grid.Row="3" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="无名指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="RingRawText" Grid.Row="4" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="RingCurlText" Grid.Row="4" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="RingRangeText" Grid.Row="4" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="小指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="PinkyRawText" Grid.Row="5" Grid.Column="1" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="PinkyCurlText" Grid.Row="5" Grid.Column="2" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="PinkyRangeText" Grid.Row="5" Grid.Column="3" Text="-" FontSize="13" Foreground="{DynamicResource BrushText}" />
+                            </Grid>
+
+                            <TextBlock Text="伸直时 raw 应接近 0；若明显偏大，归零采样那一刻手指不是伸直的。"
+                                       Foreground="{DynamicResource BrushSubText}"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+
                 </StackPanel>
-            </Border>
+            </Grid>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

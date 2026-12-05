@@ -15,17 +15,6 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <controls:PageHeader x:Name="StatusHeader" Title="状态" Description="这里看当前状态、OpenFingerKit、SteamVR 驱动和控制器预设。" Margin="0" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <!-- 手部角色模式：手柄 = 角色归真实控制器（按键/摇杆原生可用）
-                         手套 = 角色归 OpenFinger 虚拟手（手指驱动）。切换后需要重启 SteamVR 生效。 -->
-                    <Button x:Name="HandRoleModeButton"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            Padding="14,6"
-                            Margin="0,0,22,0"
-                            VerticalAlignment="Center"
-                            Content="切换为手套"
-                            Click="OnToggleHandRoleModeClick" />
-                </StackPanel>
             </Grid>
 
             <Grid Margin="0,0,0,24">

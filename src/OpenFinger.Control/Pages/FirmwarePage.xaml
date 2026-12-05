@@ -106,7 +106,7 @@
 
                     <controls:LabeledReadonlyField x:Name="CurrentFirmwareField" Label="当前固件" Value="未识别" />
 
-                    <Border Background="{DynamicResource BrushInputReadonly}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,4,0,0">
+                    <Border x:Name="FirmwareCatalogStatusCard" Background="{DynamicResource BrushInputReadonly}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,4,0,0">
                         <TextBlock x:Name="FirmwareCatalogStatusText"
                                    Text="等待检查固件包"
                                    Foreground="{DynamicResource BrushSubText}"
@@ -237,11 +237,11 @@
 
                     <StackPanel x:Name="RawLogPanel" Visibility="Collapsed" Margin="0,16,0,0">
                         <TextBlock Text="原始刷写日志" Style="{StaticResource InputLabelStyle}" />
-                        <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="10" Background="{DynamicResource BrushCodeBg}" Padding="12,10">
+                        <Border Background="{DynamicResource BrushInputReadonly}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="0">
                             <TextBox Text="{Binding FirmwareOutput}"
                                      Background="Transparent"
                                      BorderThickness="0"
-                                     Foreground="{DynamicResource BrushCodeText}"
+                                     Foreground="{DynamicResource BrushText}"
                                      IsReadOnly="True"
                                      AcceptsReturn="True"
                                      TextWrapping="Wrap"

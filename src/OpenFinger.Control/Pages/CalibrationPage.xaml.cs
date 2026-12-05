@@ -743,18 +743,19 @@ public partial class CalibrationPage : UserControl
         var rotationYaw = isLeft ? LeftPoseRotationYawTextBox : RightPoseRotationYawTextBox;
         var rotationRoll = isLeft ? LeftPoseRotationRollTextBox : RightPoseRotationRollTextBox;
 
-        var ok = TryReadNumber(positionX, -1.0, 1.0, out var x)
-            & TryReadNumber(positionY, -1.0, 1.0, out var y)
-            & TryReadNumber(positionZ, -1.0, 1.0, out var z)
+        // 界面上位置以厘米输入，内部一律按米存储/传输（SteamVR 世界坐标单位是米）。
+        var ok = TryReadNumber(positionX, -100.0, 100.0, out var xCm)
+            & TryReadNumber(positionY, -100.0, 100.0, out var yCm)
+            & TryReadNumber(positionZ, -100.0, 100.0, out var zCm)
             & TryReadNumber(rotationPitch, -180.0, 180.0, out var pitch)
             & TryReadNumber(rotationYaw, -180.0, 180.0, out var yaw)
             & TryReadNumber(rotationRoll, -180.0, 180.0, out var roll);
 
         offset = new ControllerPoseOffsetConfig
         {
-            PositionX = x,
-            PositionY = y,
-            PositionZ = z,
+            PositionX = xCm / 100.0,
+            PositionY = yCm / 100.0,
+            PositionZ = zCm / 100.0,
             RotationPitch = pitch,
             RotationYaw = yaw,
             RotationRoll = roll
@@ -783,9 +784,10 @@ public partial class CalibrationPage : UserControl
     private void SetPoseOffsetText(string side, ControllerPoseOffsetConfig offset)
     {
         var isLeft = string.Equals(side, "left", StringComparison.OrdinalIgnoreCase);
-        (isLeft ? LeftPosePositionXTextBox : RightPosePositionXTextBox).Text = FormatPoseNumber(offset.PositionX);
-        (isLeft ? LeftPosePositionYTextBox : RightPosePositionYTextBox).Text = FormatPoseNumber(offset.PositionY);
-        (isLeft ? LeftPosePositionZTextBox : RightPosePositionZTextBox).Text = FormatPoseNumber(offset.PositionZ);
+        // 内部按米存，界面按厘米显示
+        (isLeft ? LeftPosePositionXTextBox : RightPosePositionXTextBox).Text = FormatPoseNumber(offset.PositionX * 100.0);
+        (isLeft ? LeftPosePositionYTextBox : RightPosePositionYTextBox).Text = FormatPoseNumber(offset.PositionY * 100.0);
+        (isLeft ? LeftPosePositionZTextBox : RightPosePositionZTextBox).Text = FormatPoseNumber(offset.PositionZ * 100.0);
         (isLeft ? LeftPoseRotationPitchTextBox : RightPoseRotationPitchTextBox).Text = FormatPoseNumber(offset.RotationPitch);
         (isLeft ? LeftPoseRotationYawTextBox : RightPoseRotationYawTextBox).Text = FormatPoseNumber(offset.RotationYaw);
         (isLeft ? LeftPoseRotationRollTextBox : RightPoseRotationRollTextBox).Text = FormatPoseNumber(offset.RotationRoll);

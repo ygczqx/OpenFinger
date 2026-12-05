@@ -590,7 +590,7 @@
                 <Border Grid.Row="3" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
                     <StackPanel>
                         <TextBlock Text="虚拟控制器 6DoF 偏移" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
-                        <TextBlock Text="调整 OpenFinger 虚拟控制器相对真实手柄的本地空间位置与旋转。位置单位为米，旋转单位为度。"
+                        <TextBlock Text="调整 OpenFinger 虚拟控制器相对真实手柄的本地空间位置与旋转。位置单位为厘米，旋转单位为度。"
                                    Foreground="{DynamicResource BrushSubText}"
                                    FontSize="12.5"
                                    TextWrapping="Wrap"
@@ -606,7 +606,7 @@
                             <Border Grid.Column="0" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" Background="{DynamicResource BrushInputReadonly}" CornerRadius="12" Padding="14">
                                 <StackPanel>
                                     <TextBlock Text="左手虚拟控制器" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" Margin="0,0,0,12" />
-                                    <TextBlock Text="位置偏移（m）" Style="{StaticResource InputLabelStyle}" />
+                                    <TextBlock Text="位置偏移（cm）" Style="{StaticResource InputLabelStyle}" />
                                     <UniformGrid Columns="3" Margin="0,0,0,12">
                                         <StackPanel Margin="0,0,8,0">
                                             <TextBlock Text="X 左右" FontSize="11.5" Foreground="{DynamicResource BrushSubText}" Margin="0,0,0,4" />
@@ -655,7 +655,7 @@
                             <Border Grid.Column="2" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" Background="{DynamicResource BrushInputReadonly}" CornerRadius="12" Padding="14">
                                 <StackPanel>
                                     <TextBlock Text="右手虚拟控制器" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" Margin="0,0,0,12" />
-                                    <TextBlock Text="位置偏移（m）" Style="{StaticResource InputLabelStyle}" />
+                                    <TextBlock Text="位置偏移（cm）" Style="{StaticResource InputLabelStyle}" />
                                     <UniformGrid Columns="3" Margin="0,0,0,12">
                                         <StackPanel Margin="0,0,8,0">
                                             <TextBlock Text="X 左右" FontSize="11.5" Foreground="{DynamicResource BrushSubText}" Margin="0,0,0,4" />

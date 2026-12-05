@@ -45,13 +45,9 @@ public partial class StatusPage : UserControl
     /// 手部角色模式：claim_hand_role=true → 手套（OpenFinger 虚拟手驱动手指）；
     /// false → 手柄（角色归真实控制器，按键/摇杆原生可用）。
     /// </summary>
+    /// <summary>角色切换按钮已移到主窗口顶部，这里保留接口以兼容既有调用。</summary>
     public void SetHandRoleMode(bool claimHandRole)
     {
-        StatusHeader.Title = claimHandRole ? "当前状态为：手套" : "当前状态为：手柄";
-        HandRoleModeButton.Content = claimHandRole ? "切换为手柄" : "切换为手套";
-        HandRoleModeButton.ToolTip = claimHandRole
-            ? "当前由 OpenFinger 手套驱动右手手指；点击后把右手角色交还真实手柄（按键/摇杆原生可用）"
-            : "当前右手角色归真实手柄（按键/摇杆原生可用）；点击后改由 OpenFinger 手套驱动手指";
     }
 
     private void UpdateControllerStyleEditors(ControllerStyleDashboardState state)
@@ -72,15 +68,6 @@ public partial class StatusPage : UserControl
     private MainWindow? GetOwnerWindow()
     {
         return Window.GetWindow(this) as MainWindow;
-    }
-
-    private async void OnToggleHandRoleModeClick(object sender, RoutedEventArgs e)
-    {
-        var owner = GetOwnerWindow();
-        if (owner is not null)
-        {
-            await owner.ToggleHandRoleModeAsync();
-        }
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)

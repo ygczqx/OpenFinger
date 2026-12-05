@@ -1,0 +1,33 @@
+<UserControl x:Class="OpenFinger.Control.Controls.HandPreview3D"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             ClipToBounds="True">
+    <!--
+        鼠标事件挂在外层 Grid 上，并给它一个 Transparent 背景：
+        Viewport3D 自身只会在"正好命中 3D 几何"时收到鼠标事件，
+        空白处拖动会漏掉。Transparent 背景能保证整块区域都可命中，
+        所以不需要先点到模型也能旋转视角。
+        同时把 Viewport3D 设为 IsHitTestVisible=False，避免它抢走事件。
+    -->
+    <Grid x:Name="InteractionSurface"
+          Background="Transparent"
+          Cursor="SizeAll"
+          MouseLeftButtonDown="OnMouseDown"
+          MouseLeftButtonUp="OnMouseUp"
+          MouseMove="OnMouseMove"
+          MouseWheel="OnMouseWheel">
+        <Viewport3D x:Name="Viewport"
+                    ClipToBounds="True"
+                    IsHitTestVisible="False" />
+        <TextBlock x:Name="HintText"
+                   Text="等待 IMU 数据…"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Foreground="{DynamicResource BrushSubText}"
+                   FontSize="12.5"
+                   IsHitTestVisible="False" />
+    </Grid>
+</UserControl>

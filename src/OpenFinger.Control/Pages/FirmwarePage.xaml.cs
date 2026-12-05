@@ -106,7 +106,15 @@ public partial class FirmwarePage : UserControl
 
     public void UpdateDashboard(FirmwareDashboardState state)
     {
-        FirmwareCatalogStatusText.Text = state.CatalogStatus;
+        // 状态为空时整块隐藏，避免界面上留一个空盒子
+        FirmwareCatalogStatusText.Text = state.CatalogStatus ?? string.Empty;
+        if (FirmwareCatalogStatusCard is not null)
+        {
+            FirmwareCatalogStatusCard.Visibility = string.IsNullOrWhiteSpace(state.CatalogStatus)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+
         CurrentFirmwareField.Value = state.CurrentFirmwareText;
         SetProMode(state.ProMode);
         SetProgressState(state.Busy, state.ProgressText);
