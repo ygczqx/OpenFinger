@@ -578,6 +578,76 @@ def write_release_asset_checksums(files: list[Path]) -> Path:
     return output
 
 
+def read_changelog_summary(limit: int = 4, max_chars: int = 180) -> str:
+    """取 CHANGELOG 里当前版本段落的要点，拼成一句话放进 version.json 的 notes。
+
+    只取该段里的前若干条 bullet，去掉 markdown 标记和句末标点，用「；」连接，
+    并截断到 max_chars 以内 —— 这段文字会显示在更新提示里，太长不好读。
+    """
+    changelog = ROOT / "CHANGELOG.md"
+    if not changelog.exists():
+        return ""
+
+    text = changelog.read_text(encoding="utf-8")
+    marker = f"## {version()}"
+    start = text.find(marker)
+    if start < 0:
+        return ""
+
+    body = text[start + len(marker):]
+    next_section = body.find("\n## ")
+    if next_section >= 0:
+        body = body[:next_section]
+
+    items: list[str] = []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line.startswith("- "):
+            continue
+        cleaned = line[2:].strip().replace("**", "").replace("`", "")
+        cleaned = cleaned.rstrip("。.；;，,")
+        if cleaned:
+            items.append(cleaned)
+        if len(items) >= limit:
+            break
+
+    summary = "；".join(items)
+    if len(summary) > max_chars:
+        summary = summary[:max_chars].rstrip("；;，,。.") + "…"
+    return summary
+
+
+def write_version_json(files: list[Path], runtime: str) -> Path:
+    """生成仓库根目录的 version.json —— GUI 检查更新读的就是这个文件。
+
+    走 raw.githubusercontent.com，不消耗 GitHub Release API 的 60 次/小时额度。
+    下载链接由 GUI 拼成 releases/download/v<version>/<asset>。
+    """
+    target = ROOT / "version.json"
+    tag = f"v{version()}"
+
+    def asset_name(self_contained: bool) -> str:
+        return f"{portable_package_name(runtime, self_contained)}.zip"
+
+    produced = {file.name for file in files}
+    assets: dict[str, str] = {}
+    for self_contained, key in ((True, "self_contained"), (False, "dotnet")):
+        name = asset_name(self_contained)
+        if name in produced:
+            assets[key] = name
+
+    payload = {
+        "version": version(),
+        "release_url": f"https://github.com/ygczqx/OpenFinger/releases/tag/{tag}",
+        "notes": read_changelog_summary(),
+        "published_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        "assets": assets,
+    }
+
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return target
+
+
 def write_release_notes(files: list[Path], runtime: str) -> Path:
     release_notes = DIST / "release-notes.md"
     summaries: list[str] = []
@@ -674,8 +744,10 @@ def command_package(args: argparse.Namespace) -> None:
 
     checksum_file = write_release_asset_checksums(produced_assets)
     release_notes = write_release_notes(produced_assets, args.runtime)
+    version_json = write_version_json(produced_assets, args.runtime)
     print(f"[x.py] package: {checksum_file}")
     print(f"[x.py] package: {release_notes}")
+    print(f"[x.py] update manifest: {version_json}")
 
 
 def command_verify_package(args: argparse.Namespace) -> None:
