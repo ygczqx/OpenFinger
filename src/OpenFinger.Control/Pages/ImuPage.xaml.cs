@@ -128,6 +128,67 @@ public partial class ImuPage : UserControl
     }
 
     /// <summary>
+    /// 更新「手柄姿态」卡片。由主窗口周期调用（OpenVR 读数）。
+    /// 任意一侧无数据时对应行显示 "-"。
+    /// </summary>
+    public void UpdateVrController(
+        string status,
+        (bool Valid, float X, float Y, float Z, float Qw, float Qx, float Qy, float Qz, string State) left,
+        (bool Valid, float X, float Y, float Z, float Qw, float Qx, float Qy, float Qz, string State) right)
+    {
+        if (VrStatusText is null)
+        {
+            return;
+        }
+
+        VrStatusText.Text = status;
+
+        ApplyVrRow(left, VrLeftPosXText, VrLeftPosYText, VrLeftPosZText,
+                   VrLeftStateText, VrLeftQuatText, VrLeftEulerText);
+        ApplyVrRow(right, VrRightPosXText, VrRightPosYText, VrRightPosZText,
+                   VrRightStateText, VrRightQuatText, VrRightEulerText);
+    }
+
+    private static void ApplyVrRow(
+        (bool Valid, float X, float Y, float Z, float Qw, float Qx, float Qy, float Qz, string State) pose,
+        System.Windows.Controls.TextBlock posX,
+        System.Windows.Controls.TextBlock posY,
+        System.Windows.Controls.TextBlock posZ,
+        System.Windows.Controls.TextBlock state,
+        System.Windows.Controls.TextBlock quat,
+        System.Windows.Controls.TextBlock euler)
+    {
+        if (posX is null || posY is null || posZ is null || state is null || quat is null || euler is null)
+        {
+            return;
+        }
+
+        if (!pose.Valid)
+        {
+            posX.Text = "-";
+            posY.Text = "-";
+            posZ.Text = "-";
+            state.Text = string.IsNullOrEmpty(pose.State) ? "无数据" : pose.State;
+            quat.Text = "-";
+            euler.Text = "-";
+            return;
+        }
+
+        posX.Text = $"{pose.X,7:F3}";
+        posY.Text = $"{pose.Y,7:F3}";
+        posZ.Text = $"{pose.Z,7:F3}";
+        state.Text = pose.State;
+        quat.Text = $"({pose.Qw:0.0000}, {pose.Qx:0.0000}, {pose.Qy:0.0000}, {pose.Qz:0.0000})";
+
+        // 四元数转欧拉角（度），便于直观判断朝向。
+        // 用固定宽度 + 右对齐，让两行（左手/右手）的数字纵向对齐。
+        var q = new System.Windows.Media.Media3D.Quaternion(pose.Qx, pose.Qy, pose.Qz, pose.Qw);
+        q.Normalize();
+        var (roll, pitch, yaw) = ToEuler(q);
+        euler.Text = $"R {roll,7:0.0}°    P {pitch,7:0.0}°    Y {yaw,7:0.0}°";
+    }
+
+    /// <summary>
     /// 更新「弯曲诊断」表格：每根手指的 raw 角度、curl、range。
     /// 参数顺序都是五根手指：拇指、食指、中指、无名指、小指。
     /// </summary>
@@ -156,6 +217,44 @@ public partial class ImuPage : UserControl
             rangeTexts[i].Text = rangeDegrees is not null && i < rangeDegrees.Count && rangeDegrees[i] > 0
                 ? $"{rangeDegrees[i]:0.0}"
                 : "-";
+        }
+    }
+
+    /// <summary>
+    /// 更新「指尖位置」表格：X/Y/Z（厘米）+ 指根到指尖的直线距离。
+    /// 位置由 FingerKinematics 用骨长 + 弯曲角正推得到（不是加速度积分）。
+    /// </summary>
+    public void UpdateFingertipPositions(
+        IReadOnlyList<Preview.FingerKinematics.FingerResult>? tips)
+    {
+        if (ThumbTipXText is null)
+        {
+            return;
+        }
+
+        var xTexts = new[] { ThumbTipXText, IndexTipXText, MiddleTipXText, RingTipXText, PinkyTipXText };
+        var yTexts = new[] { ThumbTipYText, IndexTipYText, MiddleTipYText, RingTipYText, PinkyTipYText };
+        var zTexts = new[] { ThumbTipZText, IndexTipZText, MiddleTipZText, RingTipZText, PinkyTipZText };
+        var lenTexts = new[] { ThumbTipLenText, IndexTipLenText, MiddleTipLenText, RingTipLenText, PinkyTipLenText };
+
+        for (var i = 0; i < 5; i++)
+        {
+            if (tips is not null && i < tips.Count)
+            {
+                var r = tips[i];
+                // 米 → 厘米
+                xTexts[i].Text = $"{r.Tip.X * 100.0,7:F1}";
+                yTexts[i].Text = $"{r.Tip.Y * 100.0,7:F1}";
+                zTexts[i].Text = $"{r.Tip.Z * 100.0,7:F1}";
+                lenTexts[i].Text = $"{r.StraightLineDist * 100.0:F1} cm";
+            }
+            else
+            {
+                xTexts[i].Text = "-";
+                yTexts[i].Text = "-";
+                zTexts[i].Text = "-";
+                lenTexts[i].Text = "-";
+            }
         }
     }
 

@@ -187,7 +187,13 @@ void HandSkeleton::Build(
             const vr::HmdQuaternion_t current = {
                 bone.orientation.w, bone.orientation.x, bone.orientation.y, bone.orientation.z,
             };
-            const vr::HmdQuaternion_t rotated = current * AxisAngleDegrees(splay * kSplayDegreesPerUnit, 0.0, 1.0, 0.0);
+            // 掌骨本地坐标系右乘。四指掌骨本地 Y 接近掌面法线；
+            // 拇指例外（本地 Z 才接近法线且方向相反），用本地 -Z 保持同向张开。
+            const double axis_x = 0.0;
+            const double axis_y = (finger == 0) ? 0.0 : 1.0;
+            const double axis_z = (finger == 0) ? -1.0 : 0.0;
+            const vr::HmdQuaternion_t rotated = current * AxisAngleDegrees(
+                splay * kSplayDegreesPerUnit, axis_x, axis_y, axis_z);
 
             bone.orientation.w = static_cast<float>(rotated.w);
             bone.orientation.x = static_cast<float>(rotated.x);

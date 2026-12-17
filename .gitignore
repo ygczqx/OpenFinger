@@ -61,3 +61,7 @@ src/OpenFinger.Control/OpenFingerbuildcheck 2/
 
 # Local screenshot scratch
 .workbuddy/
+
+# Personal documents
+*.xlsx
+*.xls

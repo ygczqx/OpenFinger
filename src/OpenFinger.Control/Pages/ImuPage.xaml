@@ -234,7 +234,7 @@
                                        Margin="0,16,0,8" />
                             <Grid Margin="0,0,0,0">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="72" />
+                                    <ColumnDefinition Width="64" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
@@ -284,11 +284,208 @@
                                        FontSize="11.5"
                                        TextWrapping="Wrap"
                                        Margin="0,8,0,0" />
+
+                            <!-- 指尖位置：用骨长 + 弯曲角正推得到，不用加速度积分 -->
+                            <Border Height="1" Background="{DynamicResource BrushBorder}" Margin="0,14,0,12" />
+
+                            <TextBlock Text="指尖位置（正向运动学）"
+                                       Style="{StaticResource SectionTitleStyle}"
+                                       Margin="0,0,0,8" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="72" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="手指" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="X (cm)" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" TextAlignment="Right" />
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="Y (cm)" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" TextAlignment="Right" />
+                                <TextBlock Grid.Row="0" Grid.Column="3" Text="Z (cm)" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" TextAlignment="Right" />
+                                <TextBlock Grid.Row="0" Grid.Column="4" Text="指长" Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,6" TextAlignment="Right" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="拇指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="ThumbTipXText" Grid.Row="1" Grid.Column="1" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="ThumbTipYText" Grid.Row="1" Grid.Column="2" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="ThumbTipZText" Grid.Row="1" Grid.Column="3" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="ThumbTipLenText" Grid.Row="1" Grid.Column="4" Text="-" FontSize="12" TextAlignment="Right" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="食指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="IndexTipXText" Grid.Row="2" Grid.Column="1" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="IndexTipYText" Grid.Row="2" Grid.Column="2" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="IndexTipZText" Grid.Row="2" Grid.Column="3" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="IndexTipLenText" Grid.Row="2" Grid.Column="4" Text="-" FontSize="12" TextAlignment="Right" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="中指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="MiddleTipXText" Grid.Row="3" Grid.Column="1" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="MiddleTipYText" Grid.Row="3" Grid.Column="2" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="MiddleTipZText" Grid.Row="3" Grid.Column="3" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="MiddleTipLenText" Grid.Row="3" Grid.Column="4" Text="-" FontSize="12" TextAlignment="Right" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="无名指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="RingTipXText" Grid.Row="4" Grid.Column="1" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="RingTipYText" Grid.Row="4" Grid.Column="2" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="RingTipZText" Grid.Row="4" Grid.Column="3" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="RingTipLenText" Grid.Row="4" Grid.Column="4" Text="-" FontSize="12" TextAlignment="Right" Foreground="{DynamicResource BrushSubText}" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="小指" Style="{StaticResource InputLabelStyle}" />
+                                <TextBlock x:Name="PinkyTipXText" Grid.Row="5" Grid.Column="1" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="PinkyTipYText" Grid.Row="5" Grid.Column="2" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="PinkyTipZText" Grid.Row="5" Grid.Column="3" Text="-" FontSize="12.5" FontFamily="Consolas" TextAlignment="Right" Foreground="{DynamicResource BrushText}" />
+                                <TextBlock x:Name="PinkyTipLenText" Grid.Row="5" Grid.Column="4" Text="-" FontSize="12" TextAlignment="Right" Foreground="{DynamicResource BrushSubText}" />
+                            </Grid>
+
+                            <TextBlock Text="坐标以手背为原点，单位厘米。由骨长 + 弯曲角正推得到（正向运动学），不是加速度积分 —— 加速度积分误差随时间为平方增长，手指尺度完全不可用。"
+                                       Foreground="{DynamicResource BrushSubText}"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,8,0,0" />
                         </StackPanel>
                     </Border>
 
                 </StackPanel>
             </Grid>
+
+            <!-- 手柄姿态：PICO Neo3 手柄绑在小臂末端，作为手背姿态的参考。
+                 通过 OpenVR 直接读取，不依赖手背 IMU。 -->
+            <Border Style="{StaticResource CardBorderStyle}" Margin="0,16,0,0">
+                <StackPanel>
+                    <!-- 标题行 -->
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="手柄姿态（OpenVR）"
+                                   Style="{StaticResource SectionTitleStyle}"
+                                   Margin="0" />
+                        <TextBlock Grid.Column="1"
+                                   x:Name="VrStatusText"
+                                   Text="等待检测…"
+                                   Foreground="{DynamicResource BrushSubText}"
+                                   FontSize="12.5"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- 位置表：5 列，数值列固定宽度右对齐 -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="80" />
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 表头 -->
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="设备"
+                                   Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="位置 X (m)"
+                                   Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Text="位置 Y (m)"
+                                   Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="0" Grid.Column="3" Text="位置 Z (m)"
+                                   Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="0" Grid.Column="4" Text="追踪状态"
+                                   Foreground="{DynamicResource BrushSubText}" FontSize="12" Margin="0,0,0,8" />
+
+                        <!-- 左手柄 -->
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="左手柄"
+                                   Style="{StaticResource InputLabelStyle}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="VrLeftPosXText" Text="-"
+                                   FontSize="13" FontFamily="Consolas" TextAlignment="Right"
+                                   Foreground="{DynamicResource BrushText}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="1" Grid.Column="2" x:Name="VrLeftPosYText" Text="-"
+                                   FontSize="13" FontFamily="Consolas" TextAlignment="Right"
+                                   Foreground="{DynamicResource BrushText}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="1" Grid.Column="3" x:Name="VrLeftPosZText" Text="-"
+                                   FontSize="13" FontFamily="Consolas" TextAlignment="Right"
+                                   Foreground="{DynamicResource BrushText}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="1" Grid.Column="4" x:Name="VrLeftStateText" Text="-"
+                                   FontSize="12.5" Foreground="{DynamicResource BrushSubText}"
+                                   VerticalAlignment="Center" />
+
+                        <!-- 右手柄 -->
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="右手柄"
+                                   Style="{StaticResource InputLabelStyle}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" x:Name="VrRightPosXText" Text="-"
+                                   FontSize="13" FontFamily="Consolas" TextAlignment="Right"
+                                   Foreground="{DynamicResource BrushText}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" x:Name="VrRightPosYText" Text="-"
+                                   FontSize="13" FontFamily="Consolas" TextAlignment="Right"
+                                   Foreground="{DynamicResource BrushText}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="2" Grid.Column="3" x:Name="VrRightPosZText" Text="-"
+                                   FontSize="13" FontFamily="Consolas" TextAlignment="Right"
+                                   Foreground="{DynamicResource BrushText}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="2" Grid.Column="4" x:Name="VrRightStateText" Text="-"
+                                   FontSize="12.5" Foreground="{DynamicResource BrushSubText}"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- 分隔线 -->
+                    <Border Height="1" Background="{DynamicResource BrushBorder}" Margin="0,0,0,12" />
+
+                    <!-- 姿态明细：标签 + 单行文本 -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="80" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="左手四元数"
+                                   Style="{StaticResource InputLabelStyle}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" x:Name="VrLeftQuatText" Text="-"
+                                   FontSize="12.5" FontFamily="Consolas"
+                                   Foreground="{DynamicResource BrushSubText}" Margin="0,0,0,6" />
+
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="右手四元数"
+                                   Style="{StaticResource InputLabelStyle}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="VrRightQuatText" Text="-"
+                                   FontSize="12.5" FontFamily="Consolas"
+                                   Foreground="{DynamicResource BrushSubText}" Margin="0,0,0,6" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="左手欧拉"
+                                   Style="{StaticResource InputLabelStyle}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" x:Name="VrLeftEulerText" Text="-"
+                                   FontSize="12.5" FontFamily="Consolas"
+                                   Foreground="{DynamicResource BrushSubText}" Margin="0,0,0,6" />
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="右手欧拉"
+                                   Style="{StaticResource InputLabelStyle}" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" x:Name="VrRightEulerText" Text="-"
+                                   FontSize="12.5" FontFamily="Consolas"
+                                   Foreground="{DynamicResource BrushSubText}" />
+                    </Grid>
+
+                    <TextBlock Text="手柄绑在小臂末端时，可用它的姿态作为手背参考：光学 6DoF 没有 yaw 漂移，比 6 轴 IMU 稳定。"
+                               Foreground="{DynamicResource BrushSubText}"
+                               FontSize="11.5"
+                               TextWrapping="Wrap"
+                               Margin="0,12,0,0" />
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

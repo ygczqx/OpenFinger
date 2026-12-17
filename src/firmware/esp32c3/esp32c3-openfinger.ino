@@ -850,7 +850,16 @@ static String statusJson() {
   json += ",\"role\":\"" + escapeJson(deviceRole) + "\"";
   json += ",\"board_target\":\"" + String(OPENFINGER_BOARD_TARGET) + "\"";
   json += ",\"firmware_version\":\"" + escapeJson(String(OPENFINGER_FIRMWARE_VERSION)) + "\"";
+#if OPENFINGER_IMU_ONLY
+  // IMU 固件里真正决定数据上报频率的是 imuHz（见 imuNextMs 的调度），
+  // adcFps 只用于电位器 ADC 的采样调度，在纯 IMU 固件里没有意义。
+  // 之前这里统一上报 adcFps，于是界面显示的是设备里遗留的旧值（比如 90Hz），
+  // 和用户实际设置的 imu_hz 对不上。
+  // 注意：imu_hz 字段下面本来就有，这里只补 report_hz，不要重复输出。
+  json += ",\"report_hz\":" + String(imuHz);
+#else
   json += ",\"report_hz\":" + String(adcFps);
+#endif
 #if !OPENFINGER_IMU_ONLY
   json += ",\"thumb_pin\":" + String(adcPins[0]);
   json += ",\"index_pin\":" + String(adcPins[1]);
@@ -2076,6 +2085,12 @@ struct ImuAxisState {
   int scl = -1;
   float roll = 0.0f, pitch = 0.0f, yaw = 0.0f;
   float qw = 1.0f, qx = 0.0f, qy = 0.0f, qz = 0.0f;
+  // 最近一帧映射后的角速度（rad/s，已减零偏）与加速度向量（g），随 OFQ 上报。
+  // 新算法完全不用姿态四元数：陀螺仪投影到关节轴积分出弯曲度，
+  // 加速度计重力方向给出相对手背的倾斜度并用于校正积分漂移。
+  float gxOut = 0.0f, gyOut = 0.0f, gzOut = 0.0f;
+  float axOut = 0.0f, ayOut = 0.0f, azOut = 0.0f, accMagOut = 0.0f;
+  bool fresh = false;
   float gbias[3] = {0.0f, 0.0f, 0.0f};
   uint32_t lastMs = 0;
   uint32_t lastMicros = 0;   // 融合用微秒计时，比 millis 更稳
@@ -2506,11 +2521,14 @@ static void imuUpdateSlot(uint8_t slot) {
   // 但如果上电标定残留的零偏本身就 > 3°/s，gyroMag 永远超阈值 →
   // stillCount 一直被清零 → gbias 永远得不到更新 → yaw 一直漂（实测五指 1~3°/s）。
   //
-  // 新实现：静止判定改用加速度计。加速度计有重力参考，可靠得多；
-  // 只要 |a| 接近 1g 且变化很小，就认定设备静止，此时无条件把 gbias 往原始读数拉。
+  // 新实现：加速度计给重力参考（|a| 接近 1g），陀螺残差给「角速度本身接近零」的门控。
+  // 只靠加速度不行：手指匀速转动时 |a| 仍然≈1g，会把真实运动学进零偏。
+  // 同时给 gbias 幅值限幅，避免异常样本把零偏带飞。
   const float accMag = sqrtf((axg * axg) + (ayg * ayg) + (azg * azg));
   const bool accStable = accMag > 0.9f && accMag < 1.1f;
-  if (accStable) {
+  const float gyroDevMag = sqrtf((gxr * gxr) + (gyr_ * gyr_) + (gzr * gzr));
+  const bool gyroStill = gyroDevMag < 0.20f; // 约 11.5°/s，超过视为在动
+  if (accStable && gyroStill) {
     if (s->stillCount < 2000) {
       s->stillCount++;
     }
@@ -2522,10 +2540,24 @@ static void imuUpdateSlot(uint8_t slot) {
     // k=0.01：约 100 帧（2 秒）吃掉 63% 的残余零偏，比原来 0.002 快 5 倍。
     // 注意这里用 gx_raw（未减零偏）当目标值 —— 这正是要消除的偏差本身。
     const float k = 0.01f;
-    s->gbias[0] += (gx_raw - s->gbias[0]) * k;
-    s->gbias[1] += (gy_raw - s->gbias[1]) * k;
-    s->gbias[2] += (gz_raw - s->gbias[2]) * k;
+    const float kMaxBias = 0.35f; // ±20°/s，超出说明不是零偏而是运动
+    const float rawGyro[3] = { gx_raw, gy_raw, gz_raw };
+    for (int axis = 0; axis < 3; axis++) {
+      float bias = s->gbias[axis] + (rawGyro[axis] - s->gbias[axis]) * k;
+      if (bias > kMaxBias) bias = kMaxBias;
+      if (bias < -kMaxBias) bias = -kMaxBias;
+      s->gbias[axis] = bias;
+    }
   }
+
+  s->gxOut = gxr;
+  s->gyOut = gyr_;
+  s->gzOut = gzr;
+  s->axOut = axg;
+  s->ayOut = ayg;
+  s->azOut = azg;
+  s->accMagOut = accMag;
+  s->fresh = true;
 
   attitudeUpdate(s, axg, ayg, azg, gxr, gyr_, gzr, dt);
 }
@@ -2538,19 +2570,33 @@ static void pollImuOnly() {
   g_qNextMs = now + (uint32_t)(1000 / (imuHz > 0 ? imuHz : 50));
 
   for (uint8_t slot = 0; slot < OPENFINGER_IMU_CHANNELS; slot++) {
+    g_imu[slot].fresh = false;
     imuUpdateSlot(slot);
   }
 
-  char packet[256];
+  // OFQ 格式（v10 起每颗 12 个字段）：
+  //   OFQ,seq,ms,n, ch,qw,qx,qy,qz,gx,gy,gz,amag,ax,ay,az, ch,...
+  // qw..qz 仅用于预览/兼容；gx/gy/gz 是映射后、减零偏的角速度（rad/s），
+  // amag 是加速度幅值（g），ax/ay/az 是映射后的加速度向量（g）。
+  // 采样失败（fresh=false）时角速度与加速度发 0，GUI 会重置该指积分状态。
+  char packet[768];
   int len = snprintf(packet, sizeof(packet), "OFQ,%lu,%lu,%d",
                      (unsigned long)g_qSeq++, (unsigned long)now, g_imuCount);
 
-  for (uint8_t slot = 0; slot < OPENFINGER_IMU_CHANNELS && len > 0 && len < (int)sizeof(packet) - 48; slot++) {
+  for (uint8_t slot = 0; slot < OPENFINGER_IMU_CHANNELS && len > 0 && len < (int)sizeof(packet) - 112; slot++) {
     if (!g_imu[slot].present) {
       continue;
     }
-    len += snprintf(packet + len, sizeof(packet) - len, ",%u,%.4f,%.4f,%.4f,%.4f",
-                    (unsigned)slot, g_imu[slot].qw, g_imu[slot].qx, g_imu[slot].qy, g_imu[slot].qz);
+    if (g_imu[slot].fresh) {
+      len += snprintf(packet + len, sizeof(packet) - len, ",%u,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f",
+                      (unsigned)slot, g_imu[slot].qw, g_imu[slot].qx, g_imu[slot].qy, g_imu[slot].qz,
+                      g_imu[slot].gxOut, g_imu[slot].gyOut, g_imu[slot].gzOut,
+                      g_imu[slot].accMagOut,
+                      g_imu[slot].axOut, g_imu[slot].ayOut, g_imu[slot].azOut);
+    } else {
+      len += snprintf(packet + len, sizeof(packet) - len, ",%u,%.4f,%.4f,%.4f,%.4f,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000",
+                      (unsigned)slot, g_imu[slot].qw, g_imu[slot].qx, g_imu[slot].qy, g_imu[slot].qz);
+    }
   }
 
   len += snprintf(packet + len, sizeof(packet) - len, "\n");
@@ -2579,9 +2625,18 @@ static void imuCalibrateBias() {
     for (int i = 0; i < samples; i++) {
       uint8_t raw[6];
       if (si2cReadRegs(s->sda, s->scl, s->addr, 0x0C, raw, 6)) {
-        sum[0] += (int16_t)((raw[1] << 8) | raw[0]);
-        sum[1] += (int16_t)((raw[3] << 8) | raw[2]);
-        sum[2] += (int16_t)((raw[5] << 8) | raw[4]);
+        const int16_t rawGyro[3] = {
+          (int16_t)((raw[1] << 8) | raw[0]),
+          (int16_t)((raw[3] << 8) | raw[2]),
+          (int16_t)((raw[5] << 8) | raw[4]),
+        };
+        // 必须和 imuUpdateSlot() 一样先套每颗 IMU 的轴向映射：
+        // 运行时是「映射后减 gbias」，这里不映射的话零偏会被减到错误的轴上。
+        for (int axis = 0; axis < 3; axis++) {
+          const int src = (g_imuMap[slot][axis] >= 0 && g_imuMap[slot][axis] <= 2) ? g_imuMap[slot][axis] : axis;
+          const int16_t sign = (g_imuMapSign[slot][axis] < 0) ? -1 : 1;
+          sum[axis] += (double)(sign * rawGyro[src]);
+        }
         ok++;
       }
       delay(5);

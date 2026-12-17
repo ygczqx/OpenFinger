@@ -183,6 +183,57 @@ public partial class MainWindow
     private readonly double[] _quatY = new double[6];
     private readonly double[] _quatZ = new double[6];
     private readonly bool[] _quatSeen = new bool[6];
+    // OFQ v9/v10 附带的映射后、已减零偏角速度（rad/s）与加速度（g）
+    private readonly double[] _quatGx = new double[6];
+    private readonly double[] _quatGy = new double[6];
+    private readonly double[] _quatGz = new double[6];
+    private readonly double[] _quatAx = new double[6];
+    private readonly double[] _quatAy = new double[6];
+    private readonly double[] _quatAz = new double[6];
+    private readonly double[] _quatAccMag = new double[6];
+    private readonly bool[] _quatGyroValid = new bool[6];
+    private readonly bool[] _quatAccValid = new bool[6];
+
+    // v10：陀螺仪轴投影积分 + 加速度重力倾斜校正状态（UDP 线程写、UI/校准线程读，统一 _imuGyroLock）
+    //   bendDeg  = ∫(ω_f·(R_mᵀn) - ω_h·n)dt   ，弯曲角（度，握拳方向为正）
+    //   splayDeg = ∫(ω_f·(R_mᵀm) - ω_h·m)dt   ，张开角（度）
+    //   tiltDeg  = 两颗加速度计重力方向绕弯曲轴的相对倾斜角（绝对参考，用于初始化和慢速校正）
+    private readonly double[] _imuBendDeg = new double[5];
+    private readonly double[] _imuSplayDeg = new double[5];
+    private readonly double[] _imuTiltDeg = new double[5];
+    private readonly double[] _imuSplayTiltDeg = new double[5];
+    private readonly bool[] _imuGyroAngleValid = new bool[5];
+
+    /// <summary>每指 v10 运行时使用的固定标定参数（由校准存档生成，整体替换保证线程安全）。</summary>
+    private sealed class ImuAxisRuntimeConfig
+    {
+        public System.Windows.Media.Media3D.Quaternion Mount;
+        public System.Windows.Media.Media3D.Vector3D BendAxisHand;
+        public System.Windows.Media.Media3D.Vector3D BendAxisFinger;
+        public bool HasSplay;
+        public System.Windows.Media.Media3D.Vector3D SplayAxisHand;
+        public System.Windows.Media.Media3D.Vector3D SplayAxisFinger;
+        public double TiltZeroDeg;
+        public double SplayTiltZeroDeg;
+    }
+
+    private ImuAxisRuntimeConfig?[] _imuAxisRuntimeConfig = new ImuAxisRuntimeConfig?[5];
+
+    // 方案 2：陀螺差分相对姿态积分状态（UDP 线程写、UI/校准线程读，统一用 _imuGyroLock）
+    private readonly object _imuGyroLock = new();
+    private readonly System.Windows.Media.Media3D.Quaternion[] _imuRelGyro = new System.Windows.Media.Media3D.Quaternion[5];
+    private readonly bool[] _imuRelGyroValid = new bool[5];
+    private readonly double[] _imuFusionStillSec = new double[5];
+    private readonly DateTime[] _imuFusionLastUtc = new DateTime[5];
+    private bool _imuGyroPrevFrameValid;
+    private uint _imuGyroPrevMillis;
+    private uint _imuGyroPrevSeq;
+    private readonly System.Windows.Media.Media3D.Quaternion[] _imuGyroPrevQuat = new System.Windows.Media.Media3D.Quaternion[6];
+    private readonly bool[] _imuGyroPrevQuatValid = new bool[6];
+    private readonly double[] _imuGyroPrevGx = new double[6];
+    private readonly double[] _imuGyroPrevGy = new double[6];
+    private readonly double[] _imuGyroPrevGz = new double[6];
+    private readonly bool[] _imuGyroPrevValid = new bool[6];
     private int _imuSensorCount;
     // IMU 张开角（-1..1）与漂移抑制基线（按手指）
     private readonly double[] _imuSplay = new double[5];
@@ -204,6 +255,21 @@ public partial class MainWindow
     private readonly double[] _imuStillSeconds = new double[5];
     private readonly System.Windows.Media.Media3D.Quaternion[] _imuLastQuat = new System.Windows.Media.Media3D.Quaternion[5];
     private readonly DateTime[] _imuLastQuatUtc = new DateTime[5];
+    // 每指在线估计的 6 轴 IMU「世界 yaw 偏置」补偿：
+    //   rel = conj(hand) ⊗ Rz(ψ) ⊗ finger
+    // 两颗没有磁力计的 IMU 各自世界 yaw 基准不同，Rz(ψ) 把手指 IMU 的世界 yaw
+    // 对到手背 IMU 的世界系上。ψ 由「刚体同步转动时两者世界增量旋转轴只差绕 Z 的 yaw」
+    // 在线解出，只依赖帧间变化，不依赖手指是否真的笔直。
+    private readonly double[] _imuYawOffsetRad = new double[5];
+    private readonly double[] _imuYawAccCos = new double[5];
+    private readonly double[] _imuYawAccSin = new double[5];
+    private readonly System.Windows.Media.Media3D.Quaternion[] _imuYawPrevHand = new System.Windows.Media.Media3D.Quaternion[5];
+    private readonly System.Windows.Media.Media3D.Quaternion[] _imuYawPrevFinger = new System.Windows.Media.Media3D.Quaternion[5];
+    private readonly bool[] _imuYawPrevValid = new bool[5];
+    private readonly bool[] _imuYawPrevHandFromController = new bool[5];
+    private readonly DateTime[] _imuYawPrevUtc = new DateTime[5];
+    private bool _imuYawCalibrationDirty;
+    private DateTime _imuYawCalibrationSaveUtc = DateTime.MinValue;
     // 输出平滑（IMU 的 pitch/yaw 噪声很直接，不平滑会在 Home 里抖成一片）
     private readonly double[] _imuCurlSmoothed = new double[5];
     private readonly double[] _imuSplaySmoothed = new double[5];
@@ -232,6 +298,17 @@ public partial class MainWindow
     private DateTime _lastFullDeviceRefreshUtc = DateTime.MinValue;
     private DateTime _latestRuntimePacketUtc = DateTime.MinValue;
     private string _lastFirmwareSelectionDeviceId = string.Empty;
+
+    /// <summary>
+    /// 最近一次通过 verify/刷写确认到的固件信息（版本 / 板型 / 频率）和它对应的串口。
+    /// RefreshDevicesAsync 每次都会用设备对象里的旧值覆盖检测结果，
+    /// 导致"验证显示 POT 0.3.5，几秒后又变回 IMU 0.2.2"。这里缓存已确认的值，
+    /// 覆盖时优先用它；设备真的换了固件（verify 又跑一次）才会更新。
+    /// </summary>
+    private string _verifiedFirmwarePort = string.Empty;
+    private string _verifiedFirmwareVersion = string.Empty;
+    private string _verifiedFirmwareTarget = string.Empty;
+    private string _verifiedFirmwareReportHz = string.Empty;
     private string _lastAppliedFirmwareDefaultsPackageId = string.Empty;
     private string _lastAppliedFirmwareDefaultsTarget = string.Empty;
     private string _latestRuntimeSourceIp = string.Empty;
@@ -348,6 +425,18 @@ public partial class MainWindow
         StopFingerTestPublisher();
         DisposeTrayIcon();
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
+
+        // 必须显式退出 OpenVR 会话：否则 vrserver 可能残留，
+        // Steam 会一直显示「SteamVR 正在运行」却找不到窗口。
+        try
+        {
+            _vrControllerReader?.Dispose();
+        }
+        catch
+        {
+        }
+
+        _vrControllerReader = null;
     }
 
     private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -1650,6 +1739,11 @@ public partial class MainWindow
             _config.Firmware.LastPackageId = package.Id;
             _configStore.Save(_config);
 
+            // 外部包的板型可能和当前选中的板型不同；重建可见列表，
+            // 并把目标板型切到该包的板型，否则下拉里看不到刚载入的包。
+            _vm.FirmwareTarget = FirmwareTargetCatalog.NormalizeTarget(package.Target);
+            RebuildVisibleFirmwarePackages();
+
             AppendLog($"已载入外部固件包：{package.Summary}");
             SetPinnedStatusLine($"已载入外部固件包：{package.DisplayName}", 5);
             ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
@@ -1677,6 +1771,11 @@ public partial class MainWindow
         {
             SetFirmwareBusy(true, "正在读取设备固件信息...");
             AppendFriendlyFirmwareLine($"正在验证 {_vm.FirmwarePort} 上的设备信息...");
+
+            // USB 运行时读取器会一直占着串口，verify 打开端口就会失败（表现为反复重试、最终报错）。
+            // 和刷写/写配置一样，先把串口让出来。
+            PauseUsbRuntimeReader(TimeSpan.FromSeconds(6));
+
             var payload = await FirmwareToolClient.RunJsonAsync("verify", "--port", _vm.FirmwarePort);
             if (!(payload["ok"]?.GetValue<bool>() ?? false))
             {
@@ -3590,6 +3689,10 @@ public partial class MainWindow
             UpdateFirmwareDetectionFromToolPayload(verifyPayload);
             // 只探刚刷写的这个串口，避免把所有无关 COM 口都等一遍超时（原来 ~5 秒）
             await RefreshDevicesAsync(ignoreFirmwareBusy: true, forceSerialProbe: false, forceProbePort: _vm.FirmwarePort);
+            // RefreshDevicesAsync 末尾会调 ApplySelectedDeviceState()，用设备对象里的
+            // 旧 FirmwareVersion 覆盖检测值（设备刚重启时那份数据还是刷写前的）。
+            // 这里再用一次验证结果覆盖回来，保证界面显示的是刚刷进去的固件。
+            UpdateFirmwareDetectionFromToolPayload(verifyPayload);
             SetPinnedStatusLine($"刷写完成：{BuildDetectedFirmwareSummary()}", 6);
             AppendFriendlyFirmwareLine($"刷写完成：{BuildDetectedFirmwareSummary()}");
             MaybeShowTrayNotification("OpenFinger 刷写完成", BuildDetectedFirmwareSummary(), ClientNotificationKind.Flash, Forms.ToolTipIcon.Info);
@@ -3677,26 +3780,379 @@ public partial class MainWindow
     }
 
     /// <summary>
+    /// 从真实手柄取手背姿态。
+    ///
+    /// 手柄绑在小臂末端（手腕外侧横放），它的坐标系和掌骨不同：
+    ///   hand = controllerRotation ⊗ mount
+    /// mount 由校准求出（见 CalibrateControllerMount）。
+    /// 返回 false 表示手柄不可用，调用侧回退到手背 IMU。
+    /// </summary>
+    private bool TryGetHandFromController(out System.Windows.Media.Media3D.Quaternion hand)
+    {
+        hand = default;
+
+        if (_vrControllerReader is null || !_vrControllerReader.IsAvailable)
+        {
+            return false;
+        }
+
+        try
+        {
+            var (left, right) = _vrControllerReader.ReadPoses();
+            var pose = IsLeftSide(ResolveImuHandSide()) ? left : right;
+            if (!pose.Valid)
+            {
+                return false;
+            }
+
+            var controller = MakeQuat(pose.Qw, pose.Qx, pose.Qy, pose.Qz);
+            if (controller.W * controller.W + controller.X * controller.X
+                + controller.Y * controller.Y + controller.Z * controller.Z < 1e-9)
+            {
+                return false;
+            }
+
+            controller.Normalize();
+
+            // 应用安装偏移（手柄系 → 手背系）
+            var calibration = _imuCalibration;
+            if (calibration is { HasControllerMount: true })
+            {
+                var mount = MakeQuat(
+                    calibration.ControllerMountW,
+                    calibration.ControllerMountX,
+                    calibration.ControllerMountY,
+                    calibration.ControllerMountZ);
+                mount.Normalize();
+                hand = MultiplyQuat(controller, mount);
+            }
+            else
+            {
+                hand = controller;
+            }
+
+            hand.Normalize();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static double NormalizeDeg(double angle)
+    {
+        angle %= 360.0;
+        if (angle > 180.0)
+        {
+            angle -= 360.0;
+        }
+        else if (angle <= -180.0)
+        {
+            angle += 360.0;
+        }
+
+        return angle;
+    }
+
+    /// <summary>
+    /// 由两颗加速度计的重力方向相对倾斜角（绕 axisHand 的带符号角，度）。
+    /// 输入为手背/手指（已用安装旋转 R_m 转到手背系）的加速度向量（g）。
+    /// 推导：伸直时 R_m·a_f ≈ a_h；手指绕轴 n 弯 θ 后 R_m·a_f = Bᵀ·a_h，
+    /// 把两者投影到垂直于 n 的平面上，夹角就是 θ（与手掌整体朝向无关）。
+    /// 这里按公式 θ = -atan2(n·(p×q), p·q) 取正为握拳方向。
+    /// 重力几乎平行于轴时投影过小（p/q 长度不足）返回 false。
+    /// </summary>
+    private static bool TryComputeTiltRawDeg(
+        System.Windows.Media.Media3D.Vector3D aHand,
+        System.Windows.Media.Media3D.Vector3D aFingerInHand,
+        System.Windows.Media.Media3D.Vector3D axisHand,
+        out double tiltDeg)
+    {
+        tiltDeg = 0.0;
+        var axisLength = axisHand.Length;
+        if (axisLength < 1e-6)
+        {
+            return false;
+        }
+
+        var n = axisHand;
+        n.Normalize();
+        var p = aHand - (n * System.Windows.Media.Media3D.Vector3D.DotProduct(aHand, n));
+        var q = aFingerInHand - (n * System.Windows.Media.Media3D.Vector3D.DotProduct(aFingerInHand, n));
+        if (p.Length < 0.25 || q.Length < 0.25)
+        {
+            return false;
+        }
+
+        p.Normalize();
+        q.Normalize();
+        var sin = System.Windows.Media.Media3D.Vector3D.DotProduct(
+            n, System.Windows.Media.Media3D.Vector3D.CrossProduct(p, q));
+        var cos = Math.Clamp(
+            System.Windows.Media.Media3D.Vector3D.DotProduct(p, q), -1.0, 1.0);
+        tiltDeg = -Math.Atan2(sin, cos) * 180.0 / Math.PI;
+        return double.IsFinite(tiltDeg);
+    }
+
+    /// <summary>
+    /// 从校准存档重建 v10 运行时配置（每指固定安装旋转 + 弯曲/张开轴 + 倾斜零点）。
+    /// 整体替换数组引用，UDP 线程无锁读取快照即可。
+    /// </summary>
+    private void RefreshImuAxisRuntimeConfig()
+    {
+        var configs = new ImuAxisRuntimeConfig?[5];
+        var calibration = _imuCalibration;
+        if (calibration is not null && calibration.Fingers is not null)
+        {
+            for (var i = 0; i < 5 && i < calibration.Fingers.Count; i++)
+            {
+                var entry = calibration.Fingers[i];
+                if (!entry.Valid || !entry.HasGyroAxis || !entry.HasMount)
+                {
+                    continue;
+                }
+
+                var mount = MakeQuat(entry.MountW, entry.MountX, entry.MountY, entry.MountZ);
+                mount.Normalize();
+                var bendHand = new System.Windows.Media.Media3D.Vector3D(
+                    entry.GyroAxisX, entry.GyroAxisY, entry.GyroAxisZ);
+                if (bendHand.Length < 1e-6)
+                {
+                    continue;
+                }
+
+                bendHand.Normalize();
+                var bendFinger = RotateVector(ConjugateQuat(mount), bendHand);
+                if (bendFinger.Length < 1e-6)
+                {
+                    continue;
+                }
+
+                bendFinger.Normalize();
+                var config = new ImuAxisRuntimeConfig
+                {
+                    Mount = mount,
+                    BendAxisHand = bendHand,
+                    BendAxisFinger = bendFinger,
+                    TiltZeroDeg = entry.TiltZeroDeg,
+                    SplayTiltZeroDeg = entry.SplayTiltZeroDeg,
+                };
+
+                if (entry.HasGyroSplayAxis && entry.SplayDeg > 8.0)
+                {
+                    var splayHand = new System.Windows.Media.Media3D.Vector3D(
+                        entry.GyroSplayAxisX, entry.GyroSplayAxisY, entry.GyroSplayAxisZ);
+                    if (splayHand.Length > 1e-6)
+                    {
+                        splayHand.Normalize();
+                        // 张开轴必须垂直于弯曲轴
+                        splayHand -= bendHand * System.Windows.Media.Media3D.Vector3D.DotProduct(splayHand, bendHand);
+                        if (splayHand.Length > 1e-4)
+                        {
+                            splayHand.Normalize();
+                            var splayFinger = RotateVector(ConjugateQuat(mount), splayHand);
+                            if (splayFinger.Length > 1e-4)
+                            {
+                                splayFinger.Normalize();
+                                config.HasSplay = true;
+                                config.SplayAxisHand = splayHand;
+                                config.SplayAxisFinger = splayFinger;
+                            }
+                        }
+                    }
+                }
+
+                configs[i] = config;
+            }
+        }
+
+        System.Threading.Volatile.Write(ref _imuAxisRuntimeConfig, configs);
+    }
+
+    private bool HasGyroVectorCalibration()
+    {
+        var calibration = _imuCalibration;
+        if (calibration is null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < 5 && i < calibration.Fingers.Count; i++)
+        {
+            var entry = calibration.Fingers[i];
+            if (entry.Valid && entry.HasGyroAxis && entry.HasMount)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// v10 输出：不经过任何姿态四元数，直接读取 UDP 线程维护的
+    /// 陀螺投影积分弯曲角 + 加速度倾斜校正结果。
+    /// </summary>
+    private void UpdateImuGyroVectorOutputs()
+    {
+        var nowUtc = DateTime.UtcNow;
+        var seen = new bool[6];
+        var gyroValid = new bool[6];
+        var ageSec = new double[6];
+        lock (_quatLock)
+        {
+            for (var ch = 0; ch < 6; ch++)
+            {
+                seen[ch] = _quatSeen[ch];
+                gyroValid[ch] = _quatGyroValid[ch];
+                ageSec[ch] = _quatUpdatedUtc[ch] == DateTime.MinValue
+                    ? double.MaxValue
+                    : (nowUtc - _quatUpdatedUtc[ch]).TotalSeconds;
+            }
+        }
+
+        var handFresh = seen[0] && gyroValid[0] && ageSec[0] <= 2.0;
+        var unidirectional = ImuPageView?.UnidirectionalBend ?? true;
+        for (var finger = 1; finger <= 5; finger++)
+        {
+            var index = finger - 1;
+            var entry = GetFingerCalibration(index);
+            var fresh = handFresh && seen[finger] && gyroValid[finger] && ageSec[finger] <= 2.0;
+            if (!fresh || entry is null || !entry.HasGyroAxis)
+            {
+                _imuSplay[index] = 0.0;
+                _imuCurl[index] = 0.0;
+                _imuCurlRawDeg[index] = 0.0;
+                ResetImuAngleUnwrap(index);
+                ResetImuYawFrameState(index);
+                ResetImuGyroRelState(index);
+                _signalConditioner.ResetFinger(index, 0.0, 0.0);
+                continue;
+            }
+
+            double bendDeg;
+            double splayDeg;
+            double tiltDeg;
+            double splayTiltDeg;
+            bool angleValid;
+            lock (_imuGyroLock)
+            {
+                angleValid = _imuGyroAngleValid[index];
+                bendDeg = _imuBendDeg[index];
+                splayDeg = _imuSplayDeg[index];
+                tiltDeg = _imuTiltDeg[index];
+                splayTiltDeg = _imuSplayTiltDeg[index];
+            }
+
+            if (!angleValid)
+            {
+                _imuCurl[index] = 0.0;
+                _imuCurlRawDeg[index] = 0.0;
+                _imuSplay[index] = 0.0;
+                continue;
+            }
+
+            var magnitude = Math.Max(0.0, bendDeg);
+            AdaptiveCurlRange(index, magnitude, nowUtc);
+            _imuCurl[index] = Math.Clamp(magnitude / Math.Max(_imuCurlRangeDeg[index], 10.0), 0.0, 1.0);
+            _imuCurlRawDeg[index] = bendDeg;
+
+            if (unidirectional)
+            {
+                _imuSplay[index] = 0.0;
+            }
+            else if (entry.HasGyroSplayAxis && entry.SplayDeg > 8.0)
+            {
+                _imuSplay[index] = Math.Clamp(splayDeg / entry.SplayDeg, -1.0, 1.0);
+            }
+            else
+            {
+                _imuSplay[index] = 0.0;
+            }
+
+            LogImuDiag(index, $"gyro f{finger} bend={bendDeg:F1} tilt={tiltDeg:F1} splay={splayDeg:F1} "
+                              + $"splayTilt={splayTiltDeg:F1} curl={_imuCurl[index]:F3} range={_imuCurlRangeDeg[index]:F1}");
+            LogImuBurst(index, $"f{finger} bend={bendDeg:F1} tilt={tiltDeg:F1} curl={_imuCurl[index]:F3}");
+        }
+
+        ApplyImuDeadzone();
+        SmoothImuOutputs();
+    }
+
+    /// <summary>
     /// 从 6 路四元数算出五指张开量（-1..1）。
     /// 算法照 ImmersiveGloves：先除掉 curl，再取相对手背的 yaw；没有磁力计所以靠慢速基线抑制漂移。
     /// </summary>
     private void UpdateImuSplay()
     {
-        var handSeen = _quatSeen[0] && (DateTime.UtcNow - _quatUpdatedUtc[0]).TotalSeconds <= 2.0;
-        if (!handSeen)
+        EnsureImuCalibrationLoaded();
+
+        // v10 校准：完全不使用四元数，走陀螺轴投影积分 + 加速度重力倾斜校正。
+        if (HasGyroVectorCalibration())
         {
+            UpdateImuGyroVectorOutputs();
             return;
         }
 
+        var handSeen = _quatSeen[0] && (DateTime.UtcNow - _quatUpdatedUtc[0]).TotalSeconds <= 2.0;
+        var handImuFresh = handSeen;
+        var handImuRaw = MakeQuat(_quatW[0], _quatX[0], _quatY[0], _quatZ[0]);
+        handImuRaw = NormalizeQuatOrDefault(handImuRaw, System.Windows.Media.Media3D.Quaternion.Identity);
+
         EnsureImuCalibrationLoaded();
 
-        var hand = MakeQuat(_quatW[0], _quatX[0], _quatY[0], _quatZ[0]);
+        // ── 手背姿态来源：优先真实手柄（光学 6DoF，无 yaw 漂移），回退手背 IMU ──
+        //
+        // 手柄绑在小臂末端（手腕外侧横放），与掌骨之间差一个固定安装角。
+        // 校准时求出 mount（手柄系 → 手背系），运行时 hand = controllerRotation ⊗ mount。
+        var hand = default(System.Windows.Media.Media3D.Quaternion);
+        var handFromController = TryGetHandFromController(out hand);
+
+        if (!handFromController)
+        {
+            if (!handSeen)
+            {
+                return;
+            }
+
+            hand = MakeQuat(_quatW[0], _quatX[0], _quatY[0], _quatZ[0]);
+        }
+
         if (hand.W * hand.W + hand.X * hand.X + hand.Y * hand.Y + hand.Z * hand.Z < 1e-9)
         {
             return;
         }
 
         hand.Normalize();
+        _imuHandFromController = handFromController;
+
+        // 帧间增量相对姿态必须用「未经 yaw 拉回」的原始手背姿态：
+        // 若在相邻两帧之间对其中一颗 IMU 单独施加 yaw 修正，这个修正会被
+        // Δhand 当成真实转动写进相对姿态，反而制造出假弯曲/假张开。
+        // 增量本身已消除每颗 IMU 固定的 yaw 偏置，不再需要对手背单独做 yaw 拉回。
+        var handRaw = hand;
+
+        // ── 手背 yaw 漂移抑制（参考 SlimeVR 的 RestDetector + StayAligned） ──
+        //
+        // 6 轴 IMU 的 yaw 不可观测，会持续漂移。这里对「手背」这一个传感器做静止锁定：
+        //   静止（变化 < 2°/1s）时锁定当前姿态，之后每帧把 yaw 朝锁定值拉回 0.40°/s
+        //   （BMI160 在 SlimeVR 里就是 0.40°/s 这一档）。
+        //
+        // 手套专用约束：只在手指接近伸直时校正。手指弯曲说明手在活动，
+        // 此时校正会吃掉真实动作，反而让弯曲量变小。
+        // 用上一帧的 curl 判断，因为本帧的 curl 还没算出来。
+        //
+        // 手柄（光学追踪）不需要校正 —— 它没有 yaw 漂移。
+        if (!handFromController && _imuCalibration is not null)
+        {
+            var fingersStraight = IsHandNearlyStraight();
+            hand = _yawDriftSuppressor.Suppress(hand, fingersStraight);
+        }
+        else
+        {
+            _yawDriftSuppressor.Reset();
+        }
 
         var nowUtc = DateTime.UtcNow;
         for (var finger = 1; finger <= 5; finger++)
@@ -3705,7 +4161,14 @@ public partial class MainWindow
             if (!_quatSeen[finger] || (DateTime.UtcNow - _quatUpdatedUtc[finger]).TotalSeconds > 2.0)
             {
                 _imuSplay[index] = 0.0;
+                // 通道断开后旧弯曲值必须清掉，否则手背还在、这根手指的 IMU 掉了，
+                // _imuCurl 里残留的最后一个值会被一直发布成"手指冻结在弯着"。
+                _imuCurl[index] = 0.0;
+                _imuCurlRawDeg[index] = 0.0;
                 ResetImuAngleUnwrap(index);
+                ResetImuYawFrameState(index);
+                ResetImuGyroRelState(index);
+                _signalConditioner.ResetFinger(index, 0.0, 0.0);
                 continue;
             }
 
@@ -3717,13 +4180,31 @@ public partial class MainWindow
 
             q.Normalize();
 
-            // 手指相对手背的姿态，必须在「手背坐标系」里表达：
-            //   rel = conj(hand) ⊗ finger
-            // 之前写成 hand ⊗ conj(finger)，那是把绝对坐标系当基准，
-            // 结果手掌一转，rel 就跟着变 —— 表现为"手掌旋转后手指无法伸直"。
-            var rel = MultiplyQuat(ConjugateQuat(hand), q);
+            // 手指相对手背的姿态，必须在「手背坐标系」里表达。
+            // 机制 1（每指独立关节对齐，默认关闭）：若启用且该校准带了 joint_alignment，
+            // 先把该指 IMU 转到关节对齐坐标系 finger_aligned = conj(joint_alignment) ⊗ finger。
             var entry = GetFingerCalibration(index);
-            UpdateImuStillness(index, q, nowUtc);
+            var fingerAligned = q;
+            if (_useJointAlignment && entry is not null && entry.HasJointAlignment)
+            {
+                var jointAlignment = MakeQuat(entry.JointAlignW, entry.JointAlignX, entry.JointAlignY, entry.JointAlignZ);
+                jointAlignment.Normalize();
+                fingerAligned = MultiplyQuat(ConjugateQuat(jointAlignment), q);
+            }
+
+            // 6 轴 IMU 没有磁力计：每颗 IMU 上电后各自以不同的世界 yaw 锚定，
+            // 直接用 rel = conj(hand) ⊗ finger 时，翻掌会把这个固定 yaw 偏置旋转成
+            // 假的俯仰/滚转 —— 表现就是「伸直状态下翻掌，手指却握拳」。
+            // 这里在线解出每指的 yaw 偏置 ψ 并补偿：
+            //   rel = conj(hand) ⊗ Rz(ψ) ⊗ finger
+            // 注意：帧间增量递推 rel(t)=conj(Δh)⊗rel(t-1)⊗Δf 与直接绝对法在数学上
+            // 完全等价（把 H0⁻¹F0 代进去会还原成 H_t⁻¹F_t），不会消掉 ψ，所以不能用它。
+            // 方案 2（v9 校准）：relative 由角速度差分积分维护，世界 yaw 完全不参与；
+            //    rel(t) = conj(Δh) ⊗ rel(t-1) ⊗ Δf，静止时再向绝对相对姿态慢速融合。
+            // 旧校准（无 Mount）：继续走 v8 的绝对姿态 + 在线 ψ 补偿路径。
+            var rel = UpdateImuRelativeQuat(index, handRaw, fingerAligned, handFromController, nowUtc,
+                handImuRaw, q, handImuFresh);
+            UpdateImuStillness(index, q, rel, nowUtc);
 
             var curl = PitchDegrees(rel);
             if (curl > 60 && curl < 181)
@@ -3761,13 +4242,23 @@ public partial class MainWindow
                     // 6 轴 IMU 的 yaw 不可观测，每颗自由漂移，漂移会直接污染 rel。
                     // 手指静止且明显接近伸直时，把 Ref 缓慢拉向当前姿态，把漂移吃掉。
                     // 只在小角度时动手，握拳/半弯状态完全不动，不会吃掉真实弯曲。
-                    var anchored = AutoReanchorReference(index, rel, magnitude, nowUtc);
+                    var anchored = AutoReanchorReference(index, rel, nowUtc, handRaw);
 
                     AdaptiveCurlRange(index, magnitude, nowUtc);
                     _imuCurl[index] = Math.Clamp(magnitude / Math.Max(_imuCurlRangeDeg[index], 10.0), 0.0, 1.0);
                     // 显示带符号的 raw：伸直时应接近 0，往掌心弯为固定符号。
                     _imuCurlRawDeg[index] = unwrapped;
-                    LogImuDiag(index, $"uni f{finger} curl={_imuCurl[index]:F3} raw={signedAngle:F1} unw={unwrapped:F1} range={_imuCurlRangeDeg[index]:F1}"
+
+                    // 姿态诊断：手掌姿态变化时，看这几个量就能定位问题来源
+                    //   relTotal = conj(Ref)⊗rel 的总旋转角（rel 真的变了多少）
+                    //   handTilt = 手背相对「世界竖直」的倾角（判断手掌朝向）
+                    //   如果 relTotal 小但 raw 大 → 是投影轴的问题
+                    //   如果 relTotal 本身就大     → 是 rel 被污染了（融合问题）
+                    var relToRef = MultiplyQuat(ConjugateQuat(MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ)), rel);
+                    var relTotal = 2.0 * Math.Acos(Math.Clamp(Math.Abs(relToRef.W), 0.0, 1.0)) * 180.0 / Math.PI;
+
+                    LogImuDiag(index, $"uni f{finger} curl={_imuCurl[index]:F3} raw={signedAngle:F1} unw={unwrapped:F1} "
+                                      + $"range={_imuCurlRangeDeg[index]:F1} relTotal={relTotal:F1}"
                                       + (anchored ? " reanchor" : string.Empty)
                                       + ImuAxisDiag(entry, rel));
                     LogImuBurst(index, $"f{finger} raw={signedAngle:F1} relRef={SignedAngleDegrees(MultiplyQuat(ConjugateQuat(MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ)), rel), new System.Windows.Media.Media3D.Vector3D(1,0,0)):F1} curl={_imuCurl[index]:F3}");
@@ -3850,12 +4341,172 @@ public partial class MainWindow
             }
         }
 
+        if (_imuYawCalibrationDirty && _imuCalibration is not null
+            && (nowUtc - _imuYawCalibrationSaveUtc).TotalSeconds > 20.0)
+        {
+            _imuYawCalibrationSaveUtc = nowUtc;
+            _imuYawCalibrationDirty = false;
+            try
+            {
+                OpenFinger.Control.Core.ImuCalibrationStore.Save(_imuCalibration);
+            }
+            catch
+            {
+                // 存盘失败不影响运行
+            }
+        }
+
         ApplyImuDeadzone();
         SmoothImuOutputs();
         // IMU 页的 3D 预览与输出摘要已移除，这里不再推送
     }
 
     private readonly DateTime[] _lastImuDiagUtc = new DateTime[5];
+
+    // ── 手柄姿态（OpenVR） ──
+    // 手柄绑在小臂末端时可作为手背参考：光学 6DoF 没有 yaw 漂移。
+    // 初始化失败时静默降级，卡片显示原因，不影响 IMU 主流程。
+    private OpenFinger.Control.Core.VrControllerReader? _vrControllerReader;
+    private bool _vrControllerInitTried;
+    private DateTime _vrControllerNextInitUtc = DateTime.MinValue;
+    private DateTime _vrControllerLastPollUtc = DateTime.MinValue;
+
+    /// <summary>最近一帧的手背姿态是否来自真实手柄（用于诊断显示）。</summary>
+    private bool _imuHandFromController;
+
+    /// <summary>手背 IMU 的 yaw 漂移抑制（静止锁定 + 缓慢拉回）。</summary>
+    private readonly OpenFinger.Control.Core.YawDriftSuppressor _yawDriftSuppressor = new();
+
+    /// <summary>
+    /// 每指「掌指相对角速度零偏观测器」（机制 2）。
+    /// 替代只作用于手背的 YawDriftSuppressor：在 rel = conj(hand) ⊗ finger 坐标系里
+    /// 观测每根手指相对手掌的角速度零偏，手掌整体转动（共模）不会污染它。
+    /// </summary>
+    private readonly OpenFinger.Control.Core.RelativeRateZeroBiasSet _relativeRateBias = new();
+
+    /// <summary>
+    /// 每指输出信号调理器（机制 3）：两级 EMA 二阶低通 + 带迟滞死区。
+    /// 替代原来散落的 _imuCurlSmoothed / 自适应 alpha / 简单死区逻辑。
+    /// </summary>
+    private readonly OpenFinger.Control.Core.FingerSignalConditionerSet _signalConditioner = new();
+
+    /// <summary>机制 2/3 是否启用（可在诊断页关闭以回退旧行为对比）。</summary>
+    private bool _useSignalConditioner = true;
+    private bool _useRelativeRateBias = true;
+
+    /// <summary>
+    /// 机制 1（每指独立 joint_alignment）运行时开关，默认关闭。
+    /// 我们的插值管线已用每指独立的 Ref + 学习弯曲轴承担了「对齐到参考坐标系」的角色，
+    /// 再叠加 joint_alignment 会造成二次校正。默认关，仅在校准/对比时按需打开。
+    /// </summary>
+    private bool _useJointAlignment = false;
+
+    /// <summary>
+    /// 用当前弯曲量做正向运动学，算出五指指尖的 3D 位置。
+    ///
+    /// 注意：这里**不用加速度计积分**。加速度二次积分的误差 ∝ t²，
+    /// BMI160 零偏 2 mg 时静止 1 秒就漂 5 cm，而手指总长只有 8 cm，
+    /// 完全不可用（实测见 .codex_temp/pos_drift_sim.py）。
+    ///
+    /// 正向运动学只需要姿态：指尖 = 指根 + Σ(骨长 × 各节方向)，
+    /// 方向由弯曲角决定，弯曲角来自 IMU 姿态（可观测、不漂移）。
+    /// </summary>
+    private IReadOnlyList<OpenFinger.Control.Preview.FingerKinematics.FingerResult> BuildFingerTipResults()
+    {
+        var curls = new float[5];
+        for (var i = 0; i < 5; i++)
+        {
+            curls[i] = (float)Math.Clamp(_imuCurl[i], 0.0, 1.0);
+        }
+
+        var right = !IsLeftSide(ResolveImuHandSide());
+        return OpenFinger.Control.Preview.FingerKinematics.Compute(right, curls, null);
+    }
+
+    /// <summary>
+    /// 判断整只手是否接近伸直（所有手指 curl 都很小）。
+    /// 用于决定要不要做 yaw 漂移校正：手指在弯曲说明手在活动，不该校正。
+    /// </summary>
+    private bool IsHandNearlyStraight()
+    {
+        var straight = true;
+        for (var i = 0; i < 5; i++)
+        {
+            if (_imuCurl[i] > 0.15)
+            {
+                straight = false;
+                break;
+            }
+        }
+
+        return straight;
+    }
+
+    /// <summary>
+    /// 刷新「手柄姿态」卡片。首次调用尝试初始化 OpenVR；
+    /// 失败后每 10 秒重试一次（SteamVR 可能稍后才启动）。
+    /// </summary>
+    private void UpdateVrControllerCard(DateTime nowUtc)
+    {
+        if (ImuPageView is null)
+        {
+            return;
+        }
+
+        // 限速：卡片 10Hz 足够，不必跟 IMU 同频
+        if ((nowUtc - _vrControllerLastPollUtc).TotalMilliseconds < 100.0)
+        {
+            return;
+        }
+
+        _vrControllerLastPollUtc = nowUtc;
+
+        if (_vrControllerReader is null)
+        {
+            _vrControllerReader = new OpenFinger.Control.Core.VrControllerReader();
+        }
+
+        if (!_vrControllerReader.IsAvailable)
+        {
+            // 未就绪：按 10 秒间隔重试初始化，避免每帧都打 OpenVR
+            if (nowUtc >= _vrControllerNextInitUtc)
+            {
+                _vrControllerNextInitUtc = nowUtc.AddSeconds(10);
+                _vrControllerInitTried = true;
+                _vrControllerReader.TryInitialize();
+            }
+
+            var reason = _vrControllerReader.LastError;
+            var status = string.IsNullOrEmpty(reason)
+                ? "检测中…"
+                : _vrControllerInitTried ? $"未就绪：{reason}" : "等待检测…";
+
+            ImuPageView.UpdateVrController(
+                status,
+                (false, 0, 0, 0, 1, 0, 0, 0, "无数据"),
+                (false, 0, 0, 0, 1, 0, 0, 0, "无数据"));
+            return;
+        }
+
+        var (left, right) = _vrControllerReader.ReadPoses();
+
+        var leftValid = left.Valid;
+        var rightValid = right.Valid;
+        var statusText = leftValid || rightValid
+            ? $"已连接（{(leftValid && rightValid ? "左右手" : leftValid ? "左手" : "右手")}）"
+            : "已连接，但手柄无有效姿态";
+
+        // 标出当前手背姿态的实际来源，方便确认替代是否生效
+        if (leftValid || rightValid)
+        {
+            statusText += _imuHandFromController ? " · 手背用光学" : " · 手背用 IMU";
+        }
+
+        ImuPageView.UpdateVrController(
+            statusText,
+            (left.Valid, left.X, left.Y, left.Z, left.Qw, left.Qx, left.Qy, left.Qz, left.TrackingState),
+            (right.Valid, right.X, right.Y, right.Z, right.Qw, right.Qx, right.Qy, right.Qz, right.TrackingState));
+    }
 
     // 角度连续性展开用的上一帧状态
     private readonly double[] _imuAnglePrev = new double[5];
@@ -3931,6 +4582,452 @@ public partial class MainWindow
         _imuAnglePrevValid[finger] = false;
     }
 
+    /// <summary>相邻两帧间隔超过此值（秒）时不更新 yaw 偏置估计。</summary>
+    private const double ImuRelativeMaxGapSeconds = 0.5;
+
+    /// <summary>在线 yaw 偏置估计的候选旋转门限（度 / 轴分量）。</summary>
+    private const double ImuYawMinHandStepDeg = 1.0;
+    private const double ImuYawMaxHandStepDeg = 60.0;
+    private const double ImuYawMinAxisHorizontal = 0.25;
+    private const double ImuYawMaxAxisZTolerance = 0.10;
+    private const double ImuYawCandidateDecay = 0.98;
+
+    private static double NormalizeRad(double angle)
+    {
+        while (angle > Math.PI)
+        {
+            angle -= Math.PI * 2.0;
+        }
+
+        while (angle <= -Math.PI)
+        {
+            angle += Math.PI * 2.0;
+        }
+
+        return angle;
+    }
+
+    private static bool TryGetRotationAxis(
+        System.Windows.Media.Media3D.Quaternion q,
+        out double angleDeg,
+        out System.Windows.Media.Media3D.Vector3D axis)
+    {
+        angleDeg = 0.0;
+        axis = new System.Windows.Media.Media3D.Vector3D(0, 0, 0);
+
+        var norm = Math.Sqrt((q.W * q.W) + (q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z));
+        if (!double.IsFinite(norm) || norm < 1e-9)
+        {
+            return false;
+        }
+
+        var w = q.W / norm;
+        var x = q.X / norm;
+        var y = q.Y / norm;
+        var z = q.Z / norm;
+        if (w < 0.0)
+        {
+            w = -w;
+            x = -x;
+            y = -y;
+            z = -z;
+        }
+
+        var vectorLength = Math.Sqrt((x * x) + (y * y) + (z * z));
+        if (vectorLength < 1e-9)
+        {
+            return false;
+        }
+
+        angleDeg = 2.0 * Math.Atan2(vectorLength, w) * 180.0 / Math.PI;
+        axis = new System.Windows.Media.Media3D.Vector3D(x / vectorLength, y / vectorLength, z / vectorLength);
+        return true;
+    }
+
+    /// <summary>
+    /// 用「刚体同步转动」时的世界增量旋转解算手指 IMU 相对手背 IMU 的固定 yaw 偏置 ψ：
+    /// 手指没有相对手背运动时，两颗 IMU 的世界系增量旋转只差一个绕世界 Z 的 yaw：
+    ///   B = conj(Rz(ψ)) ⊗ A ⊗ Rz(ψ)
+    /// 因此把 B 的旋转轴绕 Z 转到 A 的旋转轴所需的偏置就是候选 ψ。
+    /// 门限要求两轴倾角一致、旋转角接近、轴向有足够水平分量；这样真实弯指（两轴不再一致）
+    /// 不会被误当成刚体转动。只使用帧间变化，不需要手指保持伸直，也不依赖当前 ψ。
+    /// </summary>
+    private void UpdateImuYawEstimate(
+        int index,
+        System.Windows.Media.Media3D.Quaternion handRaw,
+        System.Windows.Media.Media3D.Quaternion fingerAligned,
+        DateTime nowUtc)
+    {
+        var dt = (nowUtc - _imuYawPrevUtc[index]).TotalSeconds;
+        var canCompare = _imuYawPrevValid[index]
+                         && !_imuYawPrevHandFromController[index]
+                         && dt > 0.0
+                         && dt <= ImuRelativeMaxGapSeconds;
+
+        if (canCompare)
+        {
+            var handDelta = MultiplyQuat(handRaw, ConjugateQuat(_imuYawPrevHand[index]));
+            if (TryGetRotationAxis(handDelta, out var handAngleDeg, out var handAxis)
+                && handAngleDeg >= ImuYawMinHandStepDeg
+                && handAngleDeg <= ImuYawMaxHandStepDeg)
+            {
+                var fingerDelta = MultiplyQuat(fingerAligned, ConjugateQuat(_imuYawPrevFinger[index]));
+                if (TryGetRotationAxis(fingerDelta, out var fingerAngleDeg, out var fingerAxis)
+                    && Math.Abs(handAngleDeg - fingerAngleDeg) <= Math.Max(0.8, handAngleDeg * 0.15)
+                    && Math.Abs(handAxis.Z - fingerAxis.Z) <= ImuYawMaxAxisZTolerance
+                    && Math.Sqrt((handAxis.X * handAxis.X) + (handAxis.Y * handAxis.Y)) >= ImuYawMinAxisHorizontal
+                    && Math.Sqrt((fingerAxis.X * fingerAxis.X) + (fingerAxis.Y * fingerAxis.Y)) >= ImuYawMinAxisHorizontal)
+                {
+                    var candidate = NormalizeRad(
+                        Math.Atan2(handAxis.Y, handAxis.X) - Math.Atan2(fingerAxis.Y, fingerAxis.X));
+
+                    // 圆向量指数滑动平均：候选落在 -π/π 边界也不会跳变
+                    _imuYawAccCos[index] = (_imuYawAccCos[index] * ImuYawCandidateDecay) + Math.Cos(candidate);
+                    _imuYawAccSin[index] = (_imuYawAccSin[index] * ImuYawCandidateDecay) + Math.Sin(candidate);
+                    if (Math.Abs(_imuYawAccCos[index]) + Math.Abs(_imuYawAccSin[index]) > 1e-6)
+                    {
+                        var newOffset = Math.Atan2(_imuYawAccSin[index], _imuYawAccCos[index]);
+                        var oldOffset = _imuYawOffsetRad[index];
+                        if (Math.Abs(NormalizeRad(newOffset - oldOffset)) > 1e-6)
+                        {
+                            _imuYawOffsetRad[index] = newOffset;
+                            var entry = GetFingerCalibration(index);
+                            if (entry is not null && entry.HasRefHand)
+                            {
+                                TransformCalibrationYawOffset(entry, oldOffset, newOffset);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        _imuYawPrevHand[index] = handRaw;
+        _imuYawPrevFinger[index] = fingerAligned;
+        _imuYawPrevHandFromController[index] = false;
+        _imuYawPrevUtc[index] = nowUtc;
+        _imuYawPrevValid[index] = true;
+    }
+
+    /// <summary>
+    /// ψ 变化后，把存档里基于旧 ψ 的参考姿态 Ref 搬到新 ψ 的坐标系：
+    ///   Ref(ψ2) = [conj(H_ref) ⊗ Rz(ψ2-ψ1) ⊗ H_ref] ⊗ Ref(ψ1)
+    /// H_ref 是建立该参考姿态时的手背原始姿态（校准时保存）。
+    /// 弯曲轴/张开轴表达在「相对 Ref」坐标系里，参考位姿与实时姿态同时左乘同一个
+    /// 变换时两者抵消，所以这里不改轴，只搬 Ref。
+    /// </summary>
+    private void TransformCalibrationYawOffset(
+        OpenFinger.Control.Core.ImuFingerCalibration entry,
+        double oldOffsetRad,
+        double newOffsetRad)
+    {
+        var delta = NormalizeRad(newOffsetRad - oldOffsetRad);
+        if (Math.Abs(delta) < 1e-9)
+        {
+            return;
+        }
+
+        var hRef = MakeQuat(entry.RefHandW, entry.RefHandX, entry.RefHandY, entry.RefHandZ);
+        var hNorm = Math.Sqrt((hRef.W * hRef.W) + (hRef.X * hRef.X) + (hRef.Y * hRef.Y) + (hRef.Z * hRef.Z));
+        if (!double.IsFinite(hNorm) || hNorm < 1e-9)
+        {
+            return;
+        }
+
+        hRef = MakeQuat(hRef.W / hNorm, hRef.X / hNorm, hRef.Y / hNorm, hRef.Z / hNorm);
+        var rz = MakeQuat(Math.Cos(delta * 0.5), 0.0, 0.0, Math.Sin(delta * 0.5));
+        var d = MultiplyQuat(MultiplyQuat(ConjugateQuat(hRef), rz), hRef);
+        var dNorm = Math.Sqrt((d.W * d.W) + (d.X * d.X) + (d.Y * d.Y) + (d.Z * d.Z));
+        if (!double.IsFinite(dNorm) || dNorm < 1e-9)
+        {
+            return;
+        }
+
+        d = MakeQuat(d.W / dNorm, d.X / dNorm, d.Y / dNorm, d.Z / dNorm);
+        var oldRef = MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+        oldRef.Normalize();
+        var newRef = MultiplyQuat(d, oldRef);
+        var newNorm = Math.Sqrt((newRef.W * newRef.W) + (newRef.X * newRef.X)
+                                + (newRef.Y * newRef.Y) + (newRef.Z * newRef.Z));
+        if (!double.IsFinite(newNorm) || newNorm < 1e-9)
+        {
+            return;
+        }
+
+        newRef = MakeQuat(newRef.W / newNorm, newRef.X / newNorm, newRef.Y / newNorm, newRef.Z / newNorm);
+        entry.RefW = newRef.W;
+        entry.RefX = newRef.X;
+        entry.RefY = newRef.Y;
+        entry.RefZ = newRef.Z;
+        entry.YawBiasDeg = newOffsetRad * 180.0 / Math.PI;
+        _imuYawCalibrationDirty = true;
+    }
+
+    /// <summary>
+    /// 更新「手指相对手背」姿态：
+    ///   rel = conj(hand) ⊗ Rz(ψ) ⊗ finger
+    /// ψ 为每指在线估计的 6 轴 IMU 世界 yaw 偏置（见 UpdateImuYawEstimate）。
+    /// 未启用补偿（旧校准没有 RefHand）时 ψ 强制为 0，行为与原实现一致。
+    /// </summary>
+    private System.Windows.Media.Media3D.Quaternion UpdateImuRelativeQuat(
+        int index,
+        System.Windows.Media.Media3D.Quaternion handRaw,
+        System.Windows.Media.Media3D.Quaternion fingerAligned,
+        bool handFromController,
+        DateTime nowUtc,
+        System.Windows.Media.Media3D.Quaternion handImuRaw,
+        System.Windows.Media.Media3D.Quaternion fingerRaw,
+        bool handImuFresh)
+    {
+        handRaw.Normalize();
+        fingerAligned.Normalize();
+
+        if (index < 0 || index >= _imuYawOffsetRad.Length)
+        {
+            var relFallback = MultiplyQuat(ConjugateQuat(handRaw), fingerAligned);
+            relFallback.Normalize();
+            return relFallback;
+        }
+
+        var entry = GetFingerCalibration(index);
+
+        // 方案 2：v9 校准带物理安装旋转 Mount，且手背 IMU 在线时用陀螺差分积分。
+        if (entry is { HasMount: true } && handImuFresh)
+        {
+            return UpdateGyroRelativeRuntime(index, entry, handImuRaw, fingerRaw, nowUtc);
+        }
+
+        var compensationReady = entry is null || entry.HasRefHand;
+        if (!compensationReady)
+        {
+            _imuYawOffsetRad[index] = 0.0;
+        }
+        else if (!handFromController)
+        {
+            UpdateImuYawEstimate(index, handRaw, fingerAligned, nowUtc);
+        }
+
+        var psi = compensationReady ? _imuYawOffsetRad[index] : 0.0;
+        var fingerCompensated = fingerAligned;
+        if (Math.Abs(psi) > 1e-9)
+        {
+            var yawCorrection = MakeQuat(Math.Cos(psi * 0.5), 0.0, 0.0, Math.Sin(psi * 0.5));
+            fingerCompensated = MultiplyQuat(yawCorrection, fingerAligned);
+            fingerCompensated.Normalize();
+        }
+
+        var rel = MultiplyQuat(ConjugateQuat(handRaw), fingerCompensated);
+        var norm = Math.Sqrt((rel.W * rel.W) + (rel.X * rel.X) + (rel.Y * rel.Y) + (rel.Z * rel.Z));
+        if (!double.IsFinite(norm) || norm < 1e-9)
+        {
+            return System.Windows.Media.Media3D.Quaternion.Identity;
+        }
+
+        return MakeQuat(rel.W / norm, rel.X / norm, rel.Y / norm, rel.Z / norm);
+    }
+
+    /// <summary>
+    /// 方案 2 运行时：读取陀螺积分状态，做静止慢速绝对融合与伸直时 ψ 跟踪。
+    ///   rAbs = conj(handIMU) ⊗ Rz(ψ) ⊗ fingerIMU
+    /// 只在两路陀螺接近静止、加速度幅值接近 1g 且持续 0.25s 后才慢速融合，
+    /// 避免平移/快速翻转时的加速度修正误差被写进相对姿态。
+    /// </summary>
+    private System.Windows.Media.Media3D.Quaternion UpdateGyroRelativeRuntime(
+        int index,
+        OpenFinger.Control.Core.ImuFingerCalibration entry,
+        System.Windows.Media.Media3D.Quaternion handImuRaw,
+        System.Windows.Media.Media3D.Quaternion fingerRaw,
+        DateTime nowUtc)
+    {
+        handImuRaw.Normalize();
+        fingerRaw.Normalize();
+
+        double gx0, gy0, gz0, gx1, gy1, gz1, am0, am1;
+        bool gyroOk0, gyroOk1;
+        lock (_quatLock)
+        {
+            gx0 = _quatGx[0]; gy0 = _quatGy[0]; gz0 = _quatGz[0];
+            am0 = _quatAccMag[0]; gyroOk0 = _quatGyroValid[0];
+            var ch = index + 1;
+            gx1 = _quatGx[ch]; gy1 = _quatGy[ch]; gz1 = _quatGz[ch];
+            am1 = _quatAccMag[ch]; gyroOk1 = _quatGyroValid[ch];
+        }
+
+        lock (_imuGyroLock)
+        {
+            var psi = entry.YawBiasDeg * Math.PI / 180.0;
+            var rz = MakeQuat(Math.Cos(psi * 0.5), 0.0, 0.0, Math.Sin(psi * 0.5));
+            var rAbs = NormalizeQuatOrDefault(
+                MultiplyQuat(MultiplyQuat(ConjugateQuat(handImuRaw), rz), fingerRaw),
+                System.Windows.Media.Media3D.Quaternion.Identity);
+
+            if (!_imuRelGyroValid[index])
+            {
+                _imuRelGyro[index] = rAbs;
+                _imuRelGyroValid[index] = true;
+                _imuFusionStillSec[index] = 0.0;
+                _imuFusionLastUtc[index] = nowUtc;
+                return rAbs;
+            }
+
+            var rel = _imuRelGyro[index];
+            var dt = _imuFusionLastUtc[index] == DateTime.MinValue
+                ? 0.033
+                : Math.Clamp((nowUtc - _imuFusionLastUtc[index]).TotalSeconds, 0.001, 0.1);
+            _imuFusionLastUtc[index] = nowUtc;
+
+            var handRate = Math.Sqrt((gx0 * gx0) + (gy0 * gy0) + (gz0 * gz0));
+            var fingerRate = Math.Sqrt((gx1 * gx1) + (gy1 * gy1) + (gz1 * gz1));
+            var quiet = gyroOk0 && gyroOk1
+                        && handRate < 0.15 && fingerRate < 0.15
+                        && Math.Abs(am0 - 1.0) < 0.08 && Math.Abs(am1 - 1.0) < 0.08;
+            if (quiet)
+            {
+                _imuFusionStillSec[index] += dt;
+            }
+            else
+            {
+                _imuFusionStillSec[index] = 0.0;
+            }
+
+            if (_imuFusionStillSec[index] >= 0.25)
+            {
+                // 只有「静止 + 接近伸直」时才做绝对姿态校正：
+                //   1) 伸直时用 q_h ⊗ R_m ⊗ q_f^-1 跟踪 ψ 慢漂；
+                //   2) 再把陀螺积分结果缓慢拉向绝对相对姿态，吸收陀螺零偏残差。
+                // 弯指静止时不做校正，避免 ψ 残差在非校准手姿下被烘焙成假弯曲。
+                var reference = MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+                reference.Normalize();
+                var toRef = MultiplyQuat(ConjugateQuat(reference), rel);
+                var totalDeg = 2.0 * Math.Acos(Math.Clamp(Math.Abs(toRef.W), 0.0, 1.0)) * 180.0 / Math.PI;
+                if (totalDeg < 12.0 && entry.HasMount)
+                {
+                    var mount = MakeQuat(entry.MountW, entry.MountX, entry.MountY, entry.MountZ);
+                    mount.Normalize();
+                    var cObs = MultiplyQuat(MultiplyQuat(handImuRaw, mount), ConjugateQuat(fingerRaw));
+                    cObs = NormalizeQuatOrDefault(cObs, System.Windows.Media.Media3D.Quaternion.Identity);
+                    var psiObs = YawDegrees(cObs) * Math.PI / 180.0;
+                    var kPsi = 1.0 - Math.Exp(-dt / 1.5);
+                    var newPsi = NormalizeRad(psi + (NormalizeRad(psiObs - psi) * kPsi));
+                    if (Math.Abs(NormalizeRad(newPsi - psi)) > 1e-7)
+                    {
+                        entry.YawBiasDeg = newPsi * 180.0 / Math.PI;
+                        _imuYawOffsetRad[index] = newPsi;
+                        _imuYawCalibrationDirty = true;
+                        psi = newPsi;
+                        rz = MakeQuat(Math.Cos(psi * 0.5), 0.0, 0.0, Math.Sin(psi * 0.5));
+                        rAbs = NormalizeQuatOrDefault(
+                            MultiplyQuat(MultiplyQuat(ConjugateQuat(handImuRaw), rz), fingerRaw),
+                            rAbs);
+                    }
+
+                    // 慢速融合：吸收陀螺零偏残差造成的积分漂移
+                    var kFusion = 1.0 - Math.Exp(-dt / 2.0);
+                    var target = QuaternionDot(rel, rAbs) < 0.0
+                        ? new System.Windows.Media.Media3D.Quaternion(-rAbs.X, -rAbs.Y, -rAbs.Z, -rAbs.W)
+                        : rAbs;
+                    var blended = MakeQuat(
+                        rel.W + ((target.W - rel.W) * kFusion),
+                        rel.X + ((target.X - rel.X) * kFusion),
+                        rel.Y + ((target.Y - rel.Y) * kFusion),
+                        rel.Z + ((target.Z - rel.Z) * kFusion));
+                    rel = NormalizeQuatOrDefault(blended, rel);
+                    _imuRelGyro[index] = rel;
+                }
+            }
+
+            return rel;
+        }
+    }
+
+    /// <summary>清掉某指的陀螺积分状态；下一帧用绝对相对姿态重新初始化。</summary>
+    private void ResetImuGyroRelState(int finger)
+    {
+        if (finger < 0 || finger >= _imuRelGyroValid.Length)
+        {
+            return;
+        }
+
+        lock (_imuGyroLock)
+        {
+            _imuRelGyroValid[finger] = false;
+            _imuFusionStillSec[finger] = 0.0;
+            _imuFusionLastUtc[finger] = DateTime.MinValue;
+            _imuGyroAngleValid[finger] = false;
+            _imuBendDeg[finger] = 0.0;
+            _imuSplayDeg[finger] = 0.0;
+            _imuTiltDeg[finger] = 0.0;
+            _imuSplayTiltDeg[finger] = 0.0;
+        }
+    }
+
+    /// <summary>清掉某指的帧间 yaw 估计状态（保留已学到的 ψ 偏置）。</summary>
+    private void ResetImuYawFrameState(int finger)
+    {
+        if (finger < 0 || finger >= _imuYawPrevValid.Length)
+        {
+            return;
+        }
+
+        _imuYawPrevValid[finger] = false;
+        _imuYawPrevUtc[finger] = DateTime.MinValue;
+    }
+
+    /// <summary>清空逐帧 yaw 估计轨迹/累加器，并把当前 ψ 设为指定值（校准/加载时用）。</summary>
+    private void ResetImuYawEstimator(int finger, double offsetRad, bool seedAccumulator)
+    {
+        if (finger < 0 || finger >= _imuYawOffsetRad.Length)
+        {
+            return;
+        }
+
+        _imuYawOffsetRad[finger] = offsetRad;
+        _imuYawPrevValid[finger] = false;
+        _imuYawPrevUtc[finger] = DateTime.MinValue;
+        if (seedAccumulator)
+        {
+            _imuYawAccCos[finger] = Math.Cos(offsetRad) * 10.0;
+            _imuYawAccSin[finger] = Math.Sin(offsetRad) * 10.0;
+        }
+        else
+        {
+            _imuYawAccCos[finger] = 0.0;
+            _imuYawAccSin[finger] = 0.0;
+        }
+    }
+
+    /// <summary>从已加载的校准存档恢复每指 yaw 偏置估计（存档里 YawBiasDeg 与 Ref 同一坐标系）。</summary>
+    private void InitializeImuYawOffsetsFromCalibration()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var entry = GetFingerCalibration(i);
+            var hasPsi = entry is not null && (entry.HasMount || entry.HasRefHand);
+            var offsetRad = hasPsi
+                ? entry!.YawBiasDeg * Math.PI / 180.0
+                : 0.0;
+            ResetImuYawEstimator(i, offsetRad, seedAccumulator: hasPsi && Math.Abs(offsetRad) > 1e-4);
+            ResetImuGyroRelState(i);
+        }
+    }
+
+    /// <summary>完整重新校准后：旧路径 ψ 归零；v9 路径保留校准里解出的 ψ。</summary>
+    private void ResetImuYawOffsetsAfterCalibration()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var entry = GetFingerCalibration(i);
+            var offsetRad = entry is { HasMount: true }
+                ? entry.YawBiasDeg * Math.PI / 180.0
+                : 0.0;
+            ResetImuYawEstimator(i, offsetRad, seedAccumulator: entry is { HasMount: true } && Math.Abs(offsetRad) > 1e-4);
+            ResetImuGyroRelState(i);
+        }
+
+        _imuYawCalibrationDirty = false;
+        _imuYawCalibrationSaveUtc = DateTime.MinValue;
+    }
+
     /// <summary>
     /// 校准/归零后清掉所有弯曲相关的运行状态。
     /// 同时开启一个短暂的高频诊断窗口，打印接下来 40 帧的原始角度 ——
@@ -3940,9 +5037,18 @@ public partial class MainWindow
     private void ResetImuCurlRuntime()
     {
         _imuDiagBurstFrames = 40;
+
+        // 机制 2/3：归零时清掉相对角速度零偏估计和两级 EMA 状态，
+        // 否则校准期间积累的 bias / 滤波历史会让刚校准完的手指显示成弯曲。
+        _relativeRateBias.ResetAll();
+        _imuSmoothPrimed = false;
+        _imuSmoothUtc = DateTime.MinValue;
+
         for (var i = 0; i < 5; i++)
         {
             ResetImuAngleUnwrap(i);
+            ResetImuYawFrameState(i);
+            ResetImuGyroRelState(i);
             _imuCurlRangeDeg[i] = 0.0;          // 下次 AdaptiveCurlRange 会重新播种 120°
             _imuCurlRangeUtc[i] = DateTime.MinValue;
             _imuCurlBaselineSamples[i] = 0;
@@ -3951,6 +5057,7 @@ public partial class MainWindow
             _imuSplay[i] = 0.0;
             _imuSplayBaselineReady[i] = false;
             _imuSplayBaseline[i] = 0.0;
+            _signalConditioner.ResetFinger(i, 0.0, 0.0);
         }
     }
 
@@ -3988,21 +5095,94 @@ public partial class MainWindow
     private DateTime _imuReanchorSaveUtc = DateTime.MinValue;
 
     /// <summary>
-    /// 静止自动重锚：手指静止且接近伸直时，把校准的伸直参考 Ref 缓慢拉向当前姿态。
+    /// 更换伸直参考姿态（归零 / 自动重锚）时，同步把弯曲轴和张开轴搬到新参考坐标系。
     ///
-    /// 为什么要做：6 轴 IMU 的 yaw 不可观测，每颗 IMU 独立漂移（实测无名指的 yaw
-    /// 比其它四指多漂了 135°）。漂移会直接进入 rel，表现为"明明没动，弯曲量却在变"。
-    /// SlimeVR 靠定期 Reset 管理漂移，这里改成在"静止 + 接近伸直"时自动慢慢对齐，
-    /// 用户不用手动操作。
+    /// 推导：新参考 R1、旧参考 R0，D = conj(R1) ⊗ R0，则
+    ///   rel_new = conj(R1) ⊗ rel = D ⊗ (conj(R0) ⊗ rel) = D ⊗ rel_old
+    /// 同一物理旋转在新坐标系里的轴 = D ⊗ axis_old（用四元数 D 旋转该向量）。
+    /// 只改 Ref 不搬轴，投影会随 D 越来越小甚至归零 ——
+    /// 这是"归零后手指不弯 / 越弯越直 / 重锚后轴与实测轴垂直"的根因。
+    /// </summary>
+    private static void RebaseReference(
+        OpenFinger.Control.Core.ImuFingerCalibration entry,
+        System.Windows.Media.Media3D.Quaternion newReference)
+    {
+        var oldReference = MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+        oldReference.Normalize();
+        newReference.Normalize();
+
+        if ((newReference.W * newReference.W) + (newReference.X * newReference.X)
+            + (newReference.Y * newReference.Y) + (newReference.Z * newReference.Z) < 1e-9)
+        {
+            return;
+        }
+
+        var delta = MultiplyQuat(ConjugateQuat(newReference), oldReference);
+
+        if (entry.HasBendAxis)
+        {
+            var axis = RotateVector(delta, new System.Windows.Media.Media3D.Vector3D(
+                entry.AxisX, entry.AxisY, entry.AxisZ));
+            axis.Normalize();
+            entry.AxisX = axis.X;
+            entry.AxisY = axis.Y;
+            entry.AxisZ = axis.Z;
+        }
+
+        if (entry.HasSplayAxis)
+        {
+            var axis = RotateVector(delta, new System.Windows.Media.Media3D.Vector3D(
+                entry.SplayAxisX, entry.SplayAxisY, entry.SplayAxisZ));
+            axis.Normalize();
+            entry.SplayAxisX = axis.X;
+            entry.SplayAxisY = axis.Y;
+            entry.SplayAxisZ = axis.Z;
+        }
+
+        entry.RefW = newReference.W;
+        entry.RefX = newReference.X;
+        entry.RefY = newReference.Y;
+        entry.RefZ = newReference.Z;
+
+        // JointAlign 存的就是 reference；虽然运行时默认不启用，也保持一致
+        if (entry.HasJointAlignment)
+        {
+            entry.JointAlignW = newReference.W;
+            entry.JointAlignX = newReference.X;
+            entry.JointAlignY = newReference.Y;
+            entry.JointAlignZ = newReference.Z;
+        }
+    }
+
+    /// <summary>用单位四元数旋转三维向量（标准 Hamilton 约定，q 表示旋转）。</summary>
+    private static System.Windows.Media.Media3D.Vector3D RotateVector(
+        System.Windows.Media.Media3D.Quaternion q,
+        System.Windows.Media.Media3D.Vector3D v)
+    {
+        var u = new System.Windows.Media.Media3D.Vector3D(q.X, q.Y, q.Z);
+        var t = 2.0 * System.Windows.Media.Media3D.Vector3D.CrossProduct(u, v);
+        return v + (q.W * t) + System.Windows.Media.Media3D.Vector3D.CrossProduct(u, t);
+    }
+
+    /// <summary>自动重锚允许的最大"到 Ref 的总旋转角"（度）。</summary>
+    private const double ReanchorMaxTotalDeg = 10.0;
+
+    /// <summary>
+    /// 静止自动重锚：手指静止、且「总相对角」很小（确实接近伸直）时，把 Ref 缓慢拉向当前 rel。
     ///
-    /// 安全边界：只在角度 &lt; 25° 且手指静止 &gt; 1.2 秒时才动，
-    /// 握拳或半弯状态完全不动，不会把真实弯曲吃掉。
+    /// 与旧实现的区别：
+    ///   1. 判据从"投影后的弯曲量 ≤25°"改成"到 Ref 的总旋转角 ≤10°"。
+    ///      投影值在轴偏了的时候也会接近 0，旧判据会把几十上百度的错误姿态当成"伸直"去重锚，
+    ///      越重锚轴越偏，形成自锁；总角判据不会被单轴投影误差骗过。
+    ///   2. 重锚时通过 RebaseReference 同步搬运 Axis / SplayAxis，
+    ///      否则换了参考系但轴留在旧系里，投影会逐渐归零。
+    ///   3. 插值前做 q/-q 半球对齐，避免点积为负时 nlerp 绕远路。
     /// </summary>
     private bool AutoReanchorReference(
         int finger,
         System.Windows.Media.Media3D.Quaternion rel,
-        double magnitudeDeg,
-        DateTime nowUtc)
+        DateTime nowUtc,
+        System.Windows.Media.Media3D.Quaternion handRaw)
     {
         var entry = GetFingerCalibration(finger);
         if (entry is null)
@@ -4010,7 +5190,18 @@ public partial class MainWindow
             return false;
         }
 
-        if (magnitudeDeg > 25.0 || _imuStillSeconds[finger] < 1.2)
+        if (_imuStillSeconds[finger] < 1.2)
+        {
+            return false;
+        }
+
+        var reference = MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
+        reference.Normalize();
+        rel.Normalize();
+
+        var toReference = MultiplyQuat(ConjugateQuat(reference), rel);
+        var totalDeg = 2.0 * Math.Acos(Math.Clamp(Math.Abs(toReference.W), 0.0, 1.0)) * 180.0 / Math.PI;
+        if (totalDeg > ReanchorMaxTotalDeg)
         {
             return false;
         }
@@ -4023,22 +5214,34 @@ public partial class MainWindow
 
         _imuReanchorUtc[finger] = nowUtc;
 
-        var reference = MakeQuat(entry.RefW, entry.RefX, entry.RefY, entry.RefZ);
-        reference.Normalize();
+        // 半球对齐：q 与 -q 是同一旋转
+        var target = rel;
+        if ((reference.W * target.W) + (reference.X * target.X)
+            + (reference.Y * target.Y) + (reference.Z * target.Z) < 0.0)
+        {
+            target = new System.Windows.Media.Media3D.Quaternion(-target.X, -target.Y, -target.Z, -target.W);
+        }
 
         // 单位化插值（k 很小，nlerp 与 slerp 差别可忽略）
         const double k = 0.03;
         var blended = MakeQuat(
-            reference.W + ((rel.W - reference.W) * k),
-            reference.X + ((rel.X - reference.X) * k),
-            reference.Y + ((rel.Y - reference.Y) * k),
-            reference.Z + ((rel.Z - reference.Z) * k));
+            reference.W + ((target.W - reference.W) * k),
+            reference.X + ((target.X - reference.X) * k),
+            reference.Y + ((target.Y - reference.Y) * k),
+            reference.Z + ((target.Z - reference.Z) * k));
         blended.Normalize();
 
-        entry.RefW = blended.W;
-        entry.RefX = blended.X;
-        entry.RefY = blended.Y;
-        entry.RefZ = blended.Z;
+        RebaseReference(entry, blended);
+
+        // 重锚后的 Ref 对应的是「当前手背姿态」下的相对姿态：
+        // 记录此刻手背原始姿态，后续 yaw 偏置 ψ 再变化时才能把 Ref 正确搬到新坐标系。
+        handRaw.Normalize();
+        entry.RefHandW = handRaw.W;
+        entry.RefHandX = handRaw.X;
+        entry.RefHandY = handRaw.Y;
+        entry.RefHandZ = handRaw.Z;
+        entry.YawBiasDeg = _imuYawOffsetRad[finger] * 180.0 / Math.PI;
+        _imuYawCalibrationDirty = true;
 
         // 落盘节流：每 20 秒存一次，避免频繁写文件
         if ((nowUtc - _imuReanchorSaveUtc).TotalSeconds > 20.0 && _imuCalibration is not null)
@@ -4141,8 +5344,10 @@ public partial class MainWindow
     ///
     /// 现在的策略：
     ///   * 角度超过量程 → 立刻抬高（学习峰值）；
-    ///   * 只有角度明显低于峰值（< 75%）时才缓慢下调，每秒最多 1°，
-    ///     这样手伸直时量程不会塌，手弯着时也不会被追平。
+    ///   * 只有角度明显低于峰值（< 75%）时才缓慢下调，每秒最多 1°；
+    ///   * 下限不再固定 20°，而是跟随校准的握拳角 FistDeg（至少 40°，约 0.85×FistDeg）：
+    ///     固定 20° 时手指伸直后的几度静止抖动会除以 20° 被放大成 0.25~0.65 的假弯曲，
+    ///     日志里 9150 条 adaptive 有 2341 条 range=20.0。
     /// </summary>
     private void AdaptiveCurlRange(int finger, double angleDeg, DateTime nowUtc)
     {
@@ -4153,11 +5358,18 @@ public partial class MainWindow
 
         angleDeg = Math.Max(0.0, angleDeg);
 
+        // 量程下限：校准测得的握拳角打 85 折，且不低于 40°
+        var entry = GetFingerCalibration(finger);
+        var minRange = entry is { FistDeg: > 0 }
+            ? Math.Max(40.0, entry.FistDeg * 0.85)
+            : 40.0;
+        minRange = Math.Clamp(minRange, 20.0, 150.0);
+
         if (_imuCurlRangeDeg[finger] <= 0)
         {
-            // 首次给一个宽松的种子（120°）。若直接用当前角度当量程，
-            // 第一帧就会算成 curl=1，手指看起来"一下就合拢"。
-            _imuCurlRangeDeg[finger] = 120.0;
+            // 首次种子：宽松的 120°（若校准量程下限更高则用下限），
+            // 避免第一帧直接把 curl 算成 1。
+            _imuCurlRangeDeg[finger] = Math.Max(120.0, minRange);
             _imuCurlRangeUtc[finger] = nowUtc;
             return;
         }
@@ -4179,63 +5391,72 @@ public partial class MainWindow
             range -= 1.0 * elapsed;
         }
 
-        _imuCurlRangeDeg[finger] = Math.Clamp(range, 20.0, 160.0);
-    }
-
-    /// <summary>接近伸直/并拢时数值会抖，加一个小死区。</summary>
-    private void ApplyImuDeadzone()
-    {
-        for (var i = 0; i < 5; i++)
-        {
-            if (Math.Abs(_imuCurl[i]) < 0.03)
-            {
-                _imuCurl[i] = 0.0;
-            }
-
-            if (Math.Abs(_imuSplay[i]) < 0.05)
-            {
-                _imuSplay[i] = 0.0;
-            }
-        }
+        _imuCurlRangeDeg[finger] = Math.Clamp(range, minRange, 160.0);
     }
 
     /// <summary>
-    /// 对 curl / splay 做与帧率无关的一阶平滑。
-    /// 变化大时用快时间常数（12 ms）保证低延迟，静止微抖时用慢时间常数（60 ms）去抖。
+    /// 死区已并入 <see cref="SmoothImuOutputs"/> 的两级 EMA 调理器（机制 3），
+    /// 这里保留为空以维持原有调用顺序，避免散落多处改动。
+    /// </summary>
+    private void ApplyImuDeadzone()
+    {
+        // 死区（带迟滞）已由 _signalConditioner 在两级 EMA 之后统一施加，
+        // 不再单独在这里做「小于阈值直接归零」，避免与调理器的迟滞逻辑打架。
+    }
+
+    /// <summary>
+    /// 对 curl / splay 做信号调理（机制 3）：两级 EMA 二阶低通 + 带迟滞死区。
+    ///
+    /// 借鉴「智能仿生手」方案，替代原来的单级自适应 EMA + 简单死区：
+    ///   - 两级 EMA：第一级快时间常数（12 ms）保响应，第二级慢时间常数（45 ms）压残余抖动，
+    ///     级联滚降比单级更陡，同样去抖效果下延迟更小。
+    ///   - 死区带迟滞：低于下阈值归零消抖，上下阈值之间保持上次值避免临界跳变，
+    ///     且作用在滤波之后的值上，不会吃掉真实的小幅动作。
+    ///   - 两级系数都用 1 - exp(-dt / tau)，帧率无关。
     /// </summary>
     private void SmoothImuOutputs()
     {
         var now = DateTime.UtcNow;
         if (!_imuSmoothPrimed)
         {
+            _imuSmoothPrimed = true;
+            _imuSmoothUtc = now;
+            // reset=true 让调理器把内部两级状态同步到当前原始值，避免启动瞬间被旧状态拉偏
+            if (_useSignalConditioner)
+            {
+                _signalConditioner.Filter(_imuCurl, _imuSplay, 0.0, reset: true);
+            }
+
             for (var i = 0; i < _imuCurlSmoothed.Length; i++)
             {
                 _imuCurlSmoothed[i] = _imuCurl[i];
                 _imuSplaySmoothed[i] = _imuSplay[i];
             }
 
-            _imuSmoothPrimed = true;
-            _imuSmoothUtc = now;
             return;
         }
 
         var dt = Math.Clamp((now - _imuSmoothUtc).TotalSeconds, 0.001, 0.25);
         _imuSmoothUtc = now;
+
+        if (_useSignalConditioner)
+        {
+            // 机制 3：两级 EMA 二阶低通 + 带迟滞死区
+            _signalConditioner.Filter(_imuCurl, _imuSplay, dt);
+            return;
+        }
+
+        // ── 回退：旧的单级自适应 EMA + 简单死区（用于 A/B 对比） ──
         var slowAlpha = 1.0 - Math.Exp(-dt / 0.060);
         var fastAlpha = 1.0 - Math.Exp(-dt / 0.012);
-
         for (var i = 0; i < _imuCurlSmoothed.Length; i++)
         {
-            var curlDelta = Math.Abs(_imuCurl[i] - _imuCurlSmoothed[i]);
-            var splayDelta = Math.Abs(_imuSplay[i] - _imuSplaySmoothed[i]);
-
-            var curlAlpha = curlDelta > 0.15 ? fastAlpha : slowAlpha;
-            var splayAlpha = splayDelta > 0.15 ? fastAlpha : slowAlpha;
-
+            var curlAlpha = Math.Abs(_imuCurl[i] - _imuCurlSmoothed[i]) > 0.15 ? fastAlpha : slowAlpha;
+            var splayAlpha = Math.Abs(_imuSplay[i] - _imuSplaySmoothed[i]) > 0.15 ? fastAlpha : slowAlpha;
             _imuCurlSmoothed[i] += (_imuCurl[i] - _imuCurlSmoothed[i]) * curlAlpha;
             _imuSplaySmoothed[i] += (_imuSplay[i] - _imuSplaySmoothed[i]) * splayAlpha;
-            _imuCurl[i] = _imuCurlSmoothed[i];
-            _imuSplay[i] = _imuSplaySmoothed[i];
+            _imuCurl[i] = Math.Abs(_imuCurlSmoothed[i]) < 0.03 ? 0.0 : _imuCurlSmoothed[i];
+            _imuSplay[i] = Math.Abs(_imuSplaySmoothed[i]) < 0.05 ? 0.0 : _imuSplaySmoothed[i];
         }
     }
 
@@ -4273,17 +5494,46 @@ public partial class MainWindow
         return entry.Valid ? entry : null;
     }
 
-    /// <summary>用四元数变化率判断手指是否静止（角速度阈值 0.06 rad/s）。</summary>
-    private void UpdateImuStillness(int index, System.Windows.Media.Media3D.Quaternion q, DateTime nowUtc)
+    /// <summary>
+    /// 用四元数变化率判断手指是否相对手掌静止，并更新掌指相对角速度零偏观测（机制 2）。
+    ///
+    /// 关键改动：静止判定从「手指绝对角速度」改为「手指相对手掌的角速度」。
+    /// 原来用手背/手指绝对姿态的变化率，手一转就会被误判为「手指在动」，
+    /// 导致零偏观测被中断；现在用 rel = conj(hand) ⊗ finger 的变化率，
+    /// 手掌整体转动是共模分量，在 rel 里已消掉，只有手指真的相对手掌动了才算动。
+    /// 同时喂给零偏观测器，静止时它会把残留的小角速度学成零偏并在后续帧里减掉。
+    /// </summary>
+    private void UpdateImuStillness(
+        int index,
+        System.Windows.Media.Media3D.Quaternion q,
+        System.Windows.Media.Media3D.Quaternion rel,
+        DateTime nowUtc)
     {
         var last = _imuLastQuatUtc[index];
         var dt = (nowUtc - last).TotalSeconds;
         if (last != DateTime.MinValue && dt > 0.001 && dt < 0.5)
         {
-            var dot = Math.Abs(QuaternionDot(_imuLastQuat[index], q));
-            var angle = 2.0 * Math.Acos(Math.Clamp(dot, 0.0, 1.0));
-            var rate = angle / dt;
-            _imuStillSeconds[index] = rate < 0.06 ? _imuStillSeconds[index] + dt : 0.0;
+            if (_useRelativeRateBias)
+            {
+                // 机制 2：用掌指相对角速度判定静止 + 零偏观测
+                _relativeRateBias[index].Update(rel, nowUtc);
+                _imuStillSeconds[index] = _relativeRateBias[index].IsStill
+                    ? _imuStillSeconds[index] + dt
+                    : 0.0;
+            }
+            else
+            {
+                // 回退：原来的绝对姿态变化率判定
+                var dot = Math.Abs(QuaternionDot(_imuLastQuat[index], q));
+                var angle = 2.0 * Math.Acos(Math.Clamp(dot, 0.0, 1.0));
+                var rate = angle / dt;
+                _imuStillSeconds[index] = rate < 0.06 ? _imuStillSeconds[index] + dt : 0.0;
+            }
+        }
+        else if (_useRelativeRateBias)
+        {
+            // 首帧只喂观测器建立基线，不计入静止时长
+            _relativeRateBias[index].Update(rel, nowUtc);
         }
 
         _imuLastQuat[index] = q;
@@ -4309,22 +5559,353 @@ public partial class MainWindow
         _imuFrameUtc = DateTime.UtcNow;
     }
 
-    private void OnQuatReceived(string sourceIp, uint seq, uint millis, int channel,
-        double qw, double qx, double qy, double qz)
+    private void OnQuatReceived(string sourceIp, uint seq, uint millis,
+        System.Collections.Generic.IReadOnlyList<ImuQuatSample> samples)
     {
-        if (channel < 0 || channel >= _quatW.Length)
-        {
-            return;
-        }
-
+        var now = DateTime.UtcNow;
         lock (_quatLock)
         {
-            _quatW[channel] = qw;
-            _quatX[channel] = qx;
-            _quatY[channel] = qy;
-            _quatZ[channel] = qz;
-            _quatSeen[channel] = true;
-            _quatUpdatedUtc[channel] = DateTime.UtcNow;
+            foreach (var sample in samples)
+            {
+                var channel = sample.Channel;
+                if (channel < 0 || channel >= _quatW.Length)
+                {
+                    continue;
+                }
+
+                _quatW[channel] = sample.W;
+                _quatX[channel] = sample.X;
+                _quatY[channel] = sample.Y;
+                _quatZ[channel] = sample.Z;
+                _quatGx[channel] = sample.HasGyro ? sample.Gx : 0.0;
+                _quatGy[channel] = sample.HasGyro ? sample.Gy : 0.0;
+                _quatGz[channel] = sample.HasGyro ? sample.Gz : 0.0;
+                _quatAx[channel] = sample.HasAcc ? sample.Ax : 0.0;
+                _quatAy[channel] = sample.HasAcc ? sample.Ay : 0.0;
+                _quatAz[channel] = sample.HasAcc ? sample.Az : 0.0;
+                _quatAccMag[channel] = sample.HasGyro ? sample.AccMag : 0.0;
+                _quatGyroValid[channel] = sample.HasGyro;
+                _quatAccValid[channel] = sample.HasAcc;
+                _quatSeen[channel] = true;
+                _quatUpdatedUtc[channel] = now;
+            }
+        }
+
+        IntegrateImuGyroFrame(seq, millis, samples);
+    }
+
+    /// <summary>从旋转向量（轴*角，rad）构造单位四元数，对应 exp(0.5·ω·dt)。</summary>
+    private static System.Windows.Media.Media3D.Quaternion QuatFromRotationVector(
+        double vx, double vy, double vz)
+    {
+        var angle = Math.Sqrt((vx * vx) + (vy * vy) + (vz * vz));
+        if (angle < 1e-12)
+        {
+            return System.Windows.Media.Media3D.Quaternion.Identity;
+        }
+
+        var half = angle * 0.5;
+        var s = Math.Sin(half) / angle;
+        return MakeQuat(Math.Cos(half), vx * s, vy * s, vz * s);
+    }
+
+    private static System.Windows.Media.Media3D.Quaternion NormalizeQuatOrDefault(
+        System.Windows.Media.Media3D.Quaternion q,
+        System.Windows.Media.Media3D.Quaternion fallback)
+    {
+        var norm = Math.Sqrt((q.W * q.W) + (q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z));
+        if (!double.IsFinite(norm) || norm < 1e-9)
+        {
+            return fallback;
+        }
+
+        return MakeQuat(q.W / norm, q.X / norm, q.Y / norm, q.Z / norm);
+    }
+
+    /// <summary>
+    /// 每帧 IMU 处理（UDP 线程）：
+    ///  1) v10 新算法：不用四元数。两颗陀螺角速度分别投影到映射后的关节轴求差，
+    ///     积分出弯曲/张开角；两颗加速度计重力方向求相对倾斜角，做初始化和慢速校正。
+    ///  2) 旧 v9 兼容：继续维护陀螺差分四元数相对姿态 rel(t)=conj(Δh)⊗rel(t-1)⊗Δf。
+    /// </summary>
+    private void IntegrateImuGyroFrame(uint seq, uint millis,
+        System.Collections.Generic.IReadOnlyList<ImuQuatSample> samples)
+    {
+        var q = new System.Windows.Media.Media3D.Quaternion[6];
+        var hasQ = new bool[6];
+        var gx = new double[6];
+        var gy = new double[6];
+        var gz = new double[6];
+        var ax = new double[6];
+        var ay = new double[6];
+        var az = new double[6];
+        var hasGyro = new bool[6];
+        var hasAcc = new bool[6];
+
+        foreach (var sample in samples)
+        {
+            var ch = sample.Channel;
+            if (ch < 0 || ch >= 6)
+            {
+                continue;
+            }
+
+            var qq = MakeQuat(sample.W, sample.X, sample.Y, sample.Z);
+            var qNorm = Math.Sqrt((qq.W * qq.W) + (qq.X * qq.X) + (qq.Y * qq.Y) + (qq.Z * qq.Z));
+            if (double.IsFinite(qNorm) && qNorm > 1e-9)
+            {
+                q[ch] = MakeQuat(qq.W / qNorm, qq.X / qNorm, qq.Y / qNorm, qq.Z / qNorm);
+                hasQ[ch] = true;
+            }
+
+            if (sample.HasGyro)
+            {
+                gx[ch] = sample.Gx;
+                gy[ch] = sample.Gy;
+                gz[ch] = sample.Gz;
+                hasGyro[ch] = true;
+            }
+
+            if (sample.HasAcc)
+            {
+                ax[ch] = sample.Ax;
+                ay[ch] = sample.Ay;
+                az[ch] = sample.Az;
+                hasAcc[ch] = true;
+            }
+        }
+
+        var configs = System.Threading.Volatile.Read(ref _imuAxisRuntimeConfig);
+
+        lock (_imuGyroLock)
+        {
+            var dtMs = _imuGyroPrevFrameValid ? (uint)(millis - _imuGyroPrevMillis) : 0u;
+            var dt = dtMs * 0.001;
+            var havePrev = _imuGyroPrevFrameValid && dtMs > 0 && dtMs <= 500;
+
+            if (!havePrev && _imuGyroPrevFrameValid && dtMs > 500)
+            {
+                for (var i = 0; i < 5; i++)
+                {
+                    _imuRelGyroValid[i] = false;
+                    _imuFusionStillSec[i] = 0.0;
+                    _imuGyroAngleValid[i] = false;
+                }
+            }
+
+            // ── v10：陀螺投影积分 + 加速度倾斜校正（完全不使用四元数） ──
+            if (configs is not null)
+            {
+                for (var i = 0; i < 5; i++)
+                {
+                    var cfg = configs[i];
+                    if (cfg is null || !hasGyro[0] || !hasGyro[i + 1])
+                    {
+                        _imuGyroAngleValid[i] = false;
+                        continue;
+                    }
+
+                    var handRateMag = Math.Sqrt((gx[0] * gx[0]) + (gy[0] * gy[0]) + (gz[0] * gz[0]));
+                    var fingerRateMag = Math.Sqrt(
+                        (gx[i + 1] * gx[i + 1]) + (gy[i + 1] * gy[i + 1]) + (gz[i + 1] * gz[i + 1]));
+
+                    // 加速度重力方向（单位向量）；同时计算幅值是否贴近 1g
+                    var accNearG = false;
+                    var aHand = default(System.Windows.Media.Media3D.Vector3D);
+                    var aFingerInHand = default(System.Windows.Media.Media3D.Vector3D);
+                    if (hasAcc[0] && hasAcc[i + 1])
+                    {
+                        var ah = new System.Windows.Media.Media3D.Vector3D(ax[0], ay[0], az[0]);
+                        var af = new System.Windows.Media.Media3D.Vector3D(ax[i + 1], ay[i + 1], az[i + 1]);
+                        var mh = ah.Length;
+                        var mf = af.Length;
+                        accNearG = mh > 0.80 && mh < 1.20 && mf > 0.80 && mf < 1.20;
+                        if (mh > 1e-6 && mf > 1e-6)
+                        {
+                            ah /= mh;
+                            af /= mf;
+                            aHand = ah;
+                            aFingerInHand = RotateVector(cfg.Mount, af);
+                        }
+                    }
+
+                    var tiltRaw = 0.0;
+                    var tiltOk = accNearG
+                                 && TryComputeTiltRawDeg(aHand, aFingerInHand, cfg.BendAxisHand, out tiltRaw);
+                    var tiltDeg = tiltOk
+                        ? NormalizeDeg(tiltRaw - cfg.TiltZeroDeg)
+                        : double.NaN;
+
+                    var splayTiltOk = false;
+                    var splayTiltDeg = double.NaN;
+                    if (accNearG && cfg.HasSplay
+                        && TryComputeTiltRawDeg(aHand, aFingerInHand, cfg.SplayAxisHand, out var splayTiltRaw))
+                    {
+                        splayTiltOk = true;
+                        splayTiltDeg = NormalizeDeg(splayTiltRaw - cfg.SplayTiltZeroDeg);
+                    }
+
+                    var canIntegrate = _imuGyroAngleValid[i] && havePrev && dtMs > 0 && dtMs <= 250;
+                    if (!canIntegrate)
+                    {
+                        // 首次/断流恢复：用重力倾斜直接给出绝对弯曲角，否则从 0 开始
+                        _imuBendDeg[i] = tiltOk ? tiltDeg : 0.0;
+                        _imuSplayDeg[i] = splayTiltOk ? splayTiltDeg : 0.0;
+                        _imuTiltDeg[i] = tiltOk ? tiltDeg : 0.0;
+                        _imuSplayTiltDeg[i] = splayTiltOk ? splayTiltDeg : 0.0;
+                        _imuGyroAngleValid[i] = true;
+                        continue;
+                    }
+
+                    var dtSec = Math.Clamp(dtMs * 0.001, 0.0, 0.25);
+                    const double radToDeg = 180.0 / Math.PI;
+                    var nH = cfg.BendAxisHand;
+                    var nF = cfg.BendAxisFinger;
+
+                    // 标量轴投影差分：
+                    //   θdot = ω_f·(R_mᵀn) - ω_h·n
+                    // 手指弯曲绕关节轴时 n 在手指机体系里也是固定轴，所以该式对任意弯曲角、
+                    // 任意手掌整体转动都精确成立，不需要相对姿态四元数。
+                    var curBendRate =
+                        ((gx[i + 1] * nF.X) + (gy[i + 1] * nF.Y) + (gz[i + 1] * nF.Z))
+                        - ((gx[0] * nH.X) + (gy[0] * nH.Y) + (gz[0] * nH.Z));
+                    var prevBendRate = curBendRate;
+                    if (_imuGyroPrevValid[0] && _imuGyroPrevValid[i + 1])
+                    {
+                        prevBendRate =
+                            ((_imuGyroPrevGx[i + 1] * nF.X) + (_imuGyroPrevGy[i + 1] * nF.Y) + (_imuGyroPrevGz[i + 1] * nF.Z))
+                            - ((_imuGyroPrevGx[0] * nH.X) + (_imuGyroPrevGy[0] * nH.Y) + (_imuGyroPrevGz[0] * nH.Z));
+                    }
+
+                    var bend = _imuBendDeg[i] + 0.5 * (prevBendRate + curBendRate) * dtSec * radToDeg;
+
+                    var splay = _imuSplayDeg[i];
+                    if (cfg.HasSplay)
+                    {
+                        var mH = cfg.SplayAxisHand;
+                        var mF = cfg.SplayAxisFinger;
+                        var curSplayRate =
+                            ((gx[i + 1] * mF.X) + (gy[i + 1] * mF.Y) + (gz[i + 1] * mF.Z))
+                            - ((gx[0] * mH.X) + (gy[0] * mH.Y) + (gz[0] * mH.Z));
+                        var prevSplayRate = curSplayRate;
+                        if (_imuGyroPrevValid[0] && _imuGyroPrevValid[i + 1])
+                        {
+                            prevSplayRate =
+                                ((_imuGyroPrevGx[i + 1] * mF.X) + (_imuGyroPrevGy[i + 1] * mF.Y) + (_imuGyroPrevGz[i + 1] * mF.Z))
+                                - ((_imuGyroPrevGx[0] * mH.X) + (_imuGyroPrevGy[0] * mH.Y) + (_imuGyroPrevGz[0] * mH.Z));
+                        }
+
+                        splay += 0.5 * (prevSplayRate + curSplayRate) * dtSec * radToDeg;
+                    }
+
+                    // 静止/慢速且加速度贴近 1g 时，用重力倾斜做慢速绝对校正吸收陀螺零偏漂移。
+                    // 快速运动/有线性加速度时只信任陀螺，不会把运动加速度误当倾斜。
+                    var quiet = accNearG && handRateMag < 0.6 && fingerRateMag < 0.6;
+                    if (tiltOk)
+                    {
+                        _imuTiltDeg[i] = tiltDeg;
+                        if (quiet)
+                        {
+                            var diff = NormalizeDeg(tiltDeg - bend);
+                            if (Math.Abs(diff) < 60.0)
+                            {
+                                var k = 1.0 - Math.Exp(-dtSec / 0.8);
+                                bend += diff * k;
+                            }
+                        }
+                    }
+
+                    if (splayTiltOk)
+                    {
+                        _imuSplayTiltDeg[i] = splayTiltDeg;
+                        if (quiet)
+                        {
+                            var diff = NormalizeDeg(splayTiltDeg - splay);
+                            if (Math.Abs(diff) < 60.0)
+                            {
+                                var k = 1.0 - Math.Exp(-dtSec / 1.5);
+                                splay += diff * k;
+                            }
+                        }
+                    }
+
+                    _imuBendDeg[i] = Math.Clamp(bend, -90.0, 300.0);
+                    _imuSplayDeg[i] = Math.Clamp(splay, -180.0, 180.0);
+                }
+            }
+
+            // ── 旧 v9 兼容路径：陀螺差分四元数积分 ──
+            for (var i = 0; i < 5; i++)
+            {
+                if (!hasQ[0] || !hasQ[i + 1])
+                {
+                    continue;
+                }
+
+                if (!_imuRelGyroValid[i])
+                {
+                    continue;   // 等 UI 线程用绝对姿态初始化
+                }
+
+                if (!havePrev || !_imuGyroPrevFrameValid)
+                {
+                    continue;
+                }
+
+                System.Windows.Media.Media3D.Quaternion rel;
+                var gyroUsable = hasGyro[0] && hasGyro[i + 1] && dtMs <= 120;
+                if (gyroUsable)
+                {
+                    // 梯形积分：用上一帧与当前帧角速度的平均值
+                    var px = _imuGyroPrevValid[0] ? _imuGyroPrevGx[0] : gx[0];
+                    var py = _imuGyroPrevValid[0] ? _imuGyroPrevGy[0] : gy[0];
+                    var pz = _imuGyroPrevValid[0] ? _imuGyroPrevGz[0] : gz[0];
+                    var fx = _imuGyroPrevValid[i + 1] ? _imuGyroPrevGx[i + 1] : gx[i + 1];
+                    var fy = _imuGyroPrevValid[i + 1] ? _imuGyroPrevGy[i + 1] : gy[i + 1];
+                    var fz = _imuGyroPrevValid[i + 1] ? _imuGyroPrevGz[i + 1] : gz[i + 1];
+
+                    var dh = QuatFromRotationVector(
+                        (px + gx[0]) * 0.5 * dt,
+                        (py + gy[0]) * 0.5 * dt,
+                        (pz + gz[0]) * 0.5 * dt);
+                    var df = QuatFromRotationVector(
+                        (fx + gx[i + 1]) * 0.5 * dt,
+                        (fy + gy[i + 1]) * 0.5 * dt,
+                        (fz + gz[i + 1]) * 0.5 * dt);
+
+                    rel = MultiplyQuat(
+                        MultiplyQuat(ConjugateQuat(dh), _imuRelGyro[i]),
+                        df);
+                }
+                else if (_imuGyroPrevQuatValid[0] && _imuGyroPrevQuatValid[i + 1] && dtMs <= 500)
+                {
+                    // 丢包/无角速度兜底：用四元数本体增量桥接
+                    var dh = MultiplyQuat(ConjugateQuat(_imuGyroPrevQuat[0]), q[0]);
+                    var df = MultiplyQuat(ConjugateQuat(_imuGyroPrevQuat[i + 1]), q[i + 1]);
+                    rel = MultiplyQuat(
+                        MultiplyQuat(ConjugateQuat(dh), _imuRelGyro[i]),
+                        df);
+                }
+                else
+                {
+                    continue;
+                }
+
+                _imuRelGyro[i] = NormalizeQuatOrDefault(rel, _imuRelGyro[i]);
+            }
+
+            _imuGyroPrevMillis = millis;
+            _imuGyroPrevSeq = seq;
+            _imuGyroPrevFrameValid = true;
+            for (var ch = 0; ch < 6; ch++)
+            {
+                _imuGyroPrevQuat[ch] = q[ch];
+                _imuGyroPrevQuatValid[ch] = hasQ[ch];
+                _imuGyroPrevGx[ch] = gx[ch];
+                _imuGyroPrevGy[ch] = gy[ch];
+                _imuGyroPrevGz[ch] = gz[ch];
+                _imuGyroPrevValid[ch] = hasGyro[ch];
+            }
         }
     }
 
@@ -4794,6 +6375,9 @@ public partial class MainWindow
             ? _vm.FirmwareImuMap
             : _vm.FirmwareImuMapList;
 
+        // 注意：这里只下发 imu_hz。纯 IMU 固件的 verify 已经把 imu_hz 当作 report_hz 上报
+        // （见 esp32c3-openfinger.ino 的 OFSTATUS 构造），所以不用再额外发 report_hz——
+        // 那样会顺手改掉 adcFps，对 POT 固件的 ADC 调度产生副作用。
         var command =
             $"OFADC_CFG imu_sda={_vm.FirmwareImuSdaList}&imu_scl={_vm.FirmwareImuSclList}" +
             $"&imu_hz={_vm.FirmwareImuHz}&imu_map={imuMapPayload}";
@@ -5046,9 +6630,30 @@ public partial class MainWindow
         }
         _vm.UdpPort = _vm.SelectedDevice.UdpPort.ToString();
         var resolvedTarget = ResolveFirmwareTargetForDevice(_vm.SelectedDevice);
-        _vm.FirmwareDetectedTarget = FirmwareTargetCatalog.Get(resolvedTarget).Label;
-        _vm.FirmwareDetectedVersion = string.IsNullOrWhiteSpace(_vm.SelectedDevice.FirmwareVersion) ? "--" : _vm.SelectedDevice.FirmwareVersion;
-        _vm.FirmwareDetectedReportRate = _vm.SelectedDevice.ReportHz > 0 ? $"{_vm.SelectedDevice.ReportHz} Hz" : "--";
+
+        // 优先用最近一次 verify/刷写确认到的固件信息：
+        // 设备对象里的 FirmwareVersion 在刷写后一段时间内还是旧值，
+        // 直接用它会让界面从"刚刷进去的版本"跳回旧版本。
+        //
+        // 匹配条件放宽：设备刚重启时 SelectedDevice.SerialPort 可能还是空或旧值，
+        // 只要"当前刷写串口"和验证时的串口一致就算同一台设备。
+        var verifiedForThisDevice = !string.IsNullOrWhiteSpace(_verifiedFirmwareVersion)
+            && (string.IsNullOrWhiteSpace(_verifiedFirmwarePort)
+                || string.IsNullOrWhiteSpace(_vm.FirmwarePort)
+                || string.Equals(_vm.FirmwarePort, _verifiedFirmwarePort, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(_vm.SelectedDevice.SerialPort, _verifiedFirmwarePort, StringComparison.OrdinalIgnoreCase));
+
+        _vm.FirmwareDetectedTarget = verifiedForThisDevice && !string.IsNullOrWhiteSpace(_verifiedFirmwareTarget)
+            ? FirmwareTargetCatalog.Get(_verifiedFirmwareTarget).Label
+            : FirmwareTargetCatalog.Get(resolvedTarget).Label;
+
+        _vm.FirmwareDetectedVersion = verifiedForThisDevice
+            ? _verifiedFirmwareVersion
+            : (string.IsNullOrWhiteSpace(_vm.SelectedDevice.FirmwareVersion) ? "--" : _vm.SelectedDevice.FirmwareVersion);
+
+        _vm.FirmwareDetectedReportRate = verifiedForThisDevice && !string.IsNullOrWhiteSpace(_verifiedFirmwareReportHz)
+            ? _verifiedFirmwareReportHz
+            : (_vm.SelectedDevice.ReportHz > 0 ? $"{_vm.SelectedDevice.ReportHz} Hz" : "--");
 
         if (_suspendFirmwareSelectionSync)
         {
@@ -5061,6 +6666,12 @@ public partial class MainWindow
         {
             return;
         }
+
+        // 换设备了：清掉上一台设备的已验证固件缓存，避免串到新设备上。
+        _verifiedFirmwarePort = string.Empty;
+        _verifiedFirmwareVersion = string.Empty;
+        _verifiedFirmwareTarget = string.Empty;
+        _verifiedFirmwareReportHz = string.Empty;
 
         _lastFirmwareSelectionDeviceId = currentDeviceId;
         _firmwareReportRateUserOverride = false;
@@ -6031,6 +7642,24 @@ public partial class MainWindow
             ? string.Empty
             : FirmwareTargetCatalog.NormalizeTarget(boardTarget);
 
+        // 记下这次确认到的值：后续 RefreshDevicesAsync 会用设备对象里的旧值覆盖检测结果，
+        // ApplySelectedDeviceState 优先使用这份缓存，避免界面来回跳。
+        _verifiedFirmwarePort = _vm.FirmwarePort ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(firmwareVersion))
+        {
+            _verifiedFirmwareVersion = firmwareVersion!;
+        }
+
+        if (!string.IsNullOrWhiteSpace(normalizedTarget))
+        {
+            _verifiedFirmwareTarget = normalizedTarget;
+        }
+
+        if (reportHz > 0)
+        {
+            _verifiedFirmwareReportHz = $"{reportHz} Hz";
+        }
+
         if (!string.IsNullOrWhiteSpace(boardTarget))
         {
             _vm.FirmwareDetectedTarget = FirmwareTargetCatalog.Get(boardTarget).Label;
@@ -6821,6 +8450,8 @@ public partial class MainWindow
             _imuSensorCount,
             _imuFrameUtc == DateTime.MinValue ? double.MaxValue : (DateTime.UtcNow - _imuFrameUtc).TotalSeconds);
         ImuPageView?.UpdateCurlDiagnostics(_imuCurlRawDeg, _imuCurl, _imuCurlRangeDeg);
+        ImuPageView?.UpdateFingertipPositions(BuildFingerTipResults());
+        UpdateVrControllerCard(DateTime.UtcNow);
 
         UpdateImuHandPreview();
         if (Interlocked.Exchange(ref _runtimeUiDirty, 0) == 0)

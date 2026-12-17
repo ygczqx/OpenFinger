@@ -7,10 +7,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>Assets\OpenFinger.ico</ApplicationIcon>
-    <Version>0.4.4</Version>
-    <AssemblyVersion>0.4.4.0</AssemblyVersion>
-    <FileVersion>0.4.4.0</FileVersion>
-    <InformationalVersion>0.4.4</InformationalVersion>
+    <Version>0.4.5</Version>
+    <AssemblyVersion>0.4.5.0</AssemblyVersion>
+    <FileVersion>0.4.5.0</FileVersion>
+    <InformationalVersion>0.4.5</InformationalVersion>
     <BundledFirmwareToolCandidate Condition="Exists('$(MSBuildProjectDirectory)\..\..\build\Release\openfinger_firmware_tool.exe')">$(MSBuildProjectDirectory)\..\..\build\Release\openfinger_firmware_tool.exe</BundledFirmwareToolCandidate>
     <BundledFirmwareToolCandidate Condition="'$(BundledFirmwareToolCandidate)' == '' and Exists('$(MSBuildProjectDirectory)\..\..\build\Debug\openfinger_firmware_tool.exe')">$(MSBuildProjectDirectory)\..\..\build\Debug\openfinger_firmware_tool.exe</BundledFirmwareToolCandidate>
     <BundledEspflashCandidate Condition="Exists('$(MSBuildProjectDirectory)\FirmwareTools\espflash.exe')">$(MSBuildProjectDirectory)\FirmwareTools\espflash.exe</BundledEspflashCandidate>
@@ -19,6 +19,7 @@
     <BundledEspflashCandidate Condition="'$(BundledEspflashCandidate)' == '' and Exists('$(USERPROFILE)\.cargo\bin\espflash.exe')">$(USERPROFILE)\.cargo\bin\espflash.exe</BundledEspflashCandidate>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="OpenVR.NET" Version="0.8.5" />
     <PackageReference Include="System.IO.Ports" Version="10.0.0" />
   </ItemGroup>
   <ItemGroup>
@@ -36,6 +37,19 @@
   <ItemGroup>
     <!-- 把 espflash 编进程序集：用户只拷 exe 或被杀软清掉 FirmwareTools 也能刷写 -->
     <EmbeddedResource Include="FirmwareTools\espflash.exe" LogicalName="OpenFinger.Control.FirmwareTools.espflash.exe" />
+  </ItemGroup>
+
+  <!-- OpenVR 运行时：读取真实手柄姿态用。
+       优先用仓库自带的 build\openvr_api.dll（与驱动同版本），
+       没有就退回 SteamVR 安装目录里的那个。 -->
+  <PropertyGroup>
+    <BundledOpenVrCandidate Condition="Exists('$(MSBuildProjectDirectory)\..\..\build\openvr_api.dll')">$(MSBuildProjectDirectory)\..\..\build\openvr_api.dll</BundledOpenVrCandidate>
+    <BundledOpenVrCandidate Condition="'$(BundledOpenVrCandidate)' == '' and Exists('C:\Program Files (x86)\Steam\steamapps\common\SteamVR\bin\win64\openvr_api.dll')">C:\Program Files (x86)\Steam\steamapps\common\SteamVR\bin\win64\openvr_api.dll</BundledOpenVrCandidate>
+    <BundledOpenVrCandidate Condition="'$(BundledOpenVrCandidate)' == '' and Exists('E:\Steam\steamapps\common\SteamVR\bin\win64\openvr_api.dll')">E:\Steam\steamapps\common\SteamVR\bin\win64\openvr_api.dll</BundledOpenVrCandidate>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(BundledOpenVrCandidate)" Link="openvr_api.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(BundledOpenVrCandidate)' != ''" />
   </ItemGroup>
 
   <ItemGroup>

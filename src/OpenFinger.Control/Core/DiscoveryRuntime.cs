@@ -7,6 +7,27 @@ using System.Text.Json.Nodes;
 
 namespace OpenFinger.Control;
 
+/// <summary>
+/// OFQ 单颗 IMU 样本：姿态四元数（仅预览/旧路径兼容）+ 原始角速度（rad/s）与加速度向量（g）。
+/// v10 起每颗 12 字段：ch,qw,qx,qy,qz,gx,gy,gz,amag,ax,ay,az；
+/// 供「陀螺轴投影积分弯曲度 + 加速度重力倾斜度校正」使用。
+/// </summary>
+public readonly record struct ImuQuatSample(
+    int Channel,
+    double W,
+    double X,
+    double Y,
+    double Z,
+    double Gx,
+    double Gy,
+    double Gz,
+    double Ax,
+    double Ay,
+    double Az,
+    double AccMag,
+    bool HasGyro,
+    bool HasAcc);
+
 public sealed class DiscoveryDevice
 {
     public string Id { get; set; } = string.Empty;
@@ -87,8 +108,8 @@ public sealed class UdpRuntimeMonitor : IDisposable
     // IMU：来源 IP + 序号 + 毫秒 + ax,ay,az(mg) + gx,gy,gz(0.001°/s)
     public event Action<string, uint, uint, int, int, int, int, int, int>? ImuReceived;
 
-    // 姿态四元数：来源 IP + 序号 + 毫秒 + 通道 + (w,x,y,z)
-    public event Action<string, uint, uint, int, double, double, double, double>? QuatReceived;
+    // 姿态四元数（及 v9 起附带的原始角速度/加速度幅值）：来源 IP + 序号 + 毫秒 + 整帧样本
+    public event Action<string, uint, uint, System.Collections.Generic.IReadOnlyList<ImuQuatSample>>? QuatReceived;
 
     // IMU 帧统计：来源 IP + 本帧上报的传感器数量（0 表示固件在线但一颗都没探测到）
     public event Action<string, int>? QuatFrameReceived;
@@ -151,10 +172,7 @@ public sealed class UdpRuntimeMonitor : IDisposable
 
             if (TryParseQuatPackets(text, out var qSeq2, out var qMs2, out var quats) && quats.Count > 0)
             {
-                foreach (var item in quats)
-                {
-                    QuatReceived?.Invoke(sourceIp, qSeq2, qMs2, item.Channel, item.W, item.X, item.Y, item.Z);
-                }
+                QuatReceived?.Invoke(sourceIp, qSeq2, qMs2, quats);
                 continue;
             }
 
@@ -255,16 +273,21 @@ public sealed class UdpRuntimeMonitor : IDisposable
         return true;
     }
 
-    /// <summary>解析 OFQ 里的所有四元数条目：OFQ,seq,ms,n, ch,qw,qx,qy,qz, ch,qw,qx,qy,qz, ...</summary>
+    /// <summary>
+    /// 解析 OFQ 里的所有 IMU 条目。
+    /// v10：OFQ,seq,ms,n, ch,qw,qx,qy,qz,gx,gy,gz,amag,ax,ay,az, ch,...（每颗 12 字段）
+    /// v9 ：OFQ,seq,ms,n, ch,qw,qx,qy,qz,gx,gy,gz,amag, ch,...（每颗 9 字段）
+    /// 旧固件：OFQ,seq,ms,n, ch,qw,qx,qy,qz, ch,...（每颗 5 字段，没有角速度/加速度）
+    /// </summary>
     private static bool TryParseQuatPackets(
         string text,
         out uint seq,
         out uint millis,
-        out System.Collections.Generic.List<(int Channel, double W, double X, double Y, double Z)> quats)
+        out System.Collections.Generic.List<ImuQuatSample> quats)
     {
         seq = 0;
         millis = 0;
-        quats = new System.Collections.Generic.List<(int, double, double, double, double)>();
+        quats = new System.Collections.Generic.List<ImuQuatSample>();
 
         var line = text.Trim();
         if (!line.StartsWith("OFQ,", StringComparison.OrdinalIgnoreCase))
@@ -280,9 +303,39 @@ public sealed class UdpRuntimeMonitor : IDisposable
 
         uint.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out seq);
         uint.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out millis);
+        int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var declaredCount);
 
-        // 从第 4 个字段开始，每 5 个字段是一颗：ch,qw,qx,qy,qz
-        for (var index = 4; index + 4 < parts.Length; index += 5)
+        // 按头部声明的传感器数判定每颗字段数：12（v10）/ 9（v9）/ 5（旧）。
+        // 仅看总长度会误判：12*k 和 9*k 在部分 k 上相等（如 36、72），
+        // 所以必须和头部 n 一起核对。
+        var payloadFields = parts.Length - 4;
+        var fieldsPerItem = 0;
+        if (declaredCount > 0 && payloadFields == 12 * declaredCount)
+        {
+            fieldsPerItem = 12;
+        }
+        else if (declaredCount > 0 && payloadFields == 9 * declaredCount)
+        {
+            fieldsPerItem = 9;
+        }
+        else if (declaredCount > 0 && payloadFields == 5 * declaredCount)
+        {
+            fieldsPerItem = 5;
+        }
+        else if (payloadFields >= 12 && payloadFields % 12 == 0)
+        {
+            fieldsPerItem = 12;
+        }
+        else if (payloadFields >= 9 && payloadFields % 9 == 0)
+        {
+            fieldsPerItem = 9;
+        }
+        else
+        {
+            fieldsPerItem = 5;
+        }
+
+        for (var index = 4; index + fieldsPerItem - 1 < parts.Length; index += fieldsPerItem)
         {
             if (!int.TryParse(parts[index], NumberStyles.Integer, CultureInfo.InvariantCulture, out var channel))
             {
@@ -297,7 +350,47 @@ public sealed class UdpRuntimeMonitor : IDisposable
                 break;
             }
 
-            quats.Add((channel, w, x, y, z));
+            var gx = 0.0;
+            var gy = 0.0;
+            var gz = 0.0;
+            var ax = 0.0;
+            var ay = 0.0;
+            var az = 0.0;
+            var accMag = 0.0;
+            var hasGyro = false;
+            var hasAcc = false;
+            if (fieldsPerItem >= 9
+                && double.TryParse(parts[index + 5], NumberStyles.Float, CultureInfo.InvariantCulture, out gx)
+                && double.TryParse(parts[index + 6], NumberStyles.Float, CultureInfo.InvariantCulture, out gy)
+                && double.TryParse(parts[index + 7], NumberStyles.Float, CultureInfo.InvariantCulture, out gz)
+                && double.TryParse(parts[index + 8], NumberStyles.Float, CultureInfo.InvariantCulture, out accMag))
+            {
+                // amag=0 是固件本帧采样失败时发的占位值，不能拿来积分。
+                hasGyro = double.IsFinite(gx) && double.IsFinite(gy) && double.IsFinite(gz)
+                          && double.IsFinite(accMag) && accMag > 0.2;
+
+                if (fieldsPerItem == 12
+                    && double.TryParse(parts[index + 9], NumberStyles.Float, CultureInfo.InvariantCulture, out ax)
+                    && double.TryParse(parts[index + 10], NumberStyles.Float, CultureInfo.InvariantCulture, out ay)
+                    && double.TryParse(parts[index + 11], NumberStyles.Float, CultureInfo.InvariantCulture, out az))
+                {
+                    hasAcc = hasGyro
+                             && double.IsFinite(ax) && double.IsFinite(ay) && double.IsFinite(az)
+                             && (ax * ax + ay * ay + az * az) > 0.04;
+                }
+                else
+                {
+                    ax = ay = az = 0.0;
+                }
+
+                if (fieldsPerItem == 9)
+                {
+                    // v9 只有加速度幅值，没有向量，不能用于重力倾斜计算。
+                    accMag = double.IsFinite(accMag) ? accMag : 0.0;
+                }
+            }
+
+            quats.Add(new ImuQuatSample(channel, w, x, y, z, gx, gy, gz, ax, ay, az, accMag, hasGyro, hasAcc));
         }
 
         return true;

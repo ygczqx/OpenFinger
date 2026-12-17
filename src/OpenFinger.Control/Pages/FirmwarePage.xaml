@@ -192,7 +192,7 @@
                         <Button x:Name="ResetDefaultsButton"
                                 Grid.Column="6"
                                 Style="{StaticResource SecondaryButtonStyle}"
-                                MinWidth="132"
+                                MinWidth="110"
                                 Height="34"
                                 Margin="10,0,0,0"
                                 Padding="16,0"

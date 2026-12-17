@@ -71,11 +71,13 @@ public static class HandPose
                 splay *= 1.0f - (0.85f * (float)t);
                 if (Math.Abs(splay) > 0.01f)
                 {
-                    // 与驱动一致：绕掌骨本地 Y 轴旋转
+                    // 与驱动一致：绕掌骨本地轴旋转（本地坐标系右乘，不是父系左乘）。
+                    // 四指掌骨本地 Y 接近掌面法线；拇指例外，本地 Z 才接近法线且方向相反，
+                    // 所以拇指用本地 -Z，保证和四指绕同一空间轴、同向张开。
                     var splayRotation = new Quaternion(
-                        new Vector3D(0, 1, 0),
+                        SplayAxisOf(finger),
                         splay * SplayDegreesPerUnit);
-                    rotation = Quaternion.Multiply(splayRotation, rotation);
+                    rotation = Quaternion.Multiply(rotation, splayRotation);
                 }
             }
 
@@ -87,6 +89,14 @@ public static class HandPose
 
     /// <summary>每单位 splay 对应的掌骨旋转角度（与驱动 HandSkeleton 保持一致）。</summary>
     public const double SplayDegreesPerUnit = 18.0;
+
+    /// <summary>
+    /// 掌骨本地张开轴：四指绕本地 Y，拇指绕本地 -Z（见驱动 HandSkeleton.cpp 同款定义）。
+    /// </summary>
+    public static Vector3D SplayAxisOf(int finger)
+    {
+        return finger == 0 ? new Vector3D(0, 0, -1) : new Vector3D(0, 1, 0);
+    }
 
     /// <summary>该骨骼是否是所属手指的掌骨（2/6/11/16/21）。</summary>
     private static bool IsMetacarpal(int bone, int finger)

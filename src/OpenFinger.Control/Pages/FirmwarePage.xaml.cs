@@ -88,8 +88,10 @@ public partial class FirmwarePage : UserControl
         PotRateComboBox.Visibility = isImu ? Visibility.Collapsed : Visibility.Visible;
         ImuRateComboBox.Visibility = isImu ? Visibility.Visible : Visibility.Collapsed;
 
-        // 「恢复推荐」只对 POT 有意义（IMU 没有推荐引脚可恢复）
-        ResetDefaultsButton.Visibility = isImu ? Visibility.Collapsed : Visibility.Visible;
+        // 「恢复推荐」只对 POT 有意义（IMU 没有推荐引脚可恢复）。
+        // 用 Hidden 而不是 Collapsed：保留占位，IMU 模式下"回报率 / 读取配置"
+        // 的位置和 POT 完全一致，不会因为少了这个按钮而整体右移。
+        ResetDefaultsButton.Visibility = isImu ? Visibility.Hidden : Visibility.Visible;
     }
 
     private void OnReadPinConfigClick(object sender, RoutedEventArgs e)
