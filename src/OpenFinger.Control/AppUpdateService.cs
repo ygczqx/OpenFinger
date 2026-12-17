@@ -35,8 +35,19 @@ public static class AppUpdateService
 {
     public const string RepositoryOwner = "ygczqx";
     public const string RepositoryName = "OpenFinger";
-    public const string LatestReleaseApiUrl = "https://api.github.com/repos/ygczqx/OpenFinger/releases/latest";
+
+    /// <summary>
+    /// 版本信息放在仓库里的静态 JSON，直接走 raw.githubusercontent.com 读取。
+    /// 不用 GitHub Release API：那个接口匿名限额只有 60 次/小时/IP，
+    /// 开发期反复点"检查更新"很容易打满，表现为 403 (rate limit exceeded)。
+    /// raw 走 CDN，没有这个限制。
+    /// </summary>
+    public const string VersionJsonUrl = "https://raw.githubusercontent.com/ygczqx/OpenFinger/main/version.json";
+
     public const string ReleasePageUrl = "https://github.com/ygczqx/OpenFinger/releases";
+
+    /// <summary>发行包下载地址前缀：releases/download/&lt;tag&gt;/&lt;文件名&gt;，同样不限流。</summary>
+    private const string ReleaseDownloadPrefix = "https://github.com/ygczqx/OpenFinger/releases/download";
 
     private static readonly HttpClient HttpClient = CreateHttpClient();
 
@@ -139,7 +150,10 @@ public static class AppUpdateService
         var preferSelfContained = IsCurrentAppSelfContained();
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
+            // 加一个时间戳参数绕过 raw.githubusercontent.com 的 CDN 缓存（约 5 分钟），
+            // 否则刚发布的版本可能还看不到。
+            var url = $"{VersionJsonUrl}?t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
             using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             response.EnsureSuccessStatusCode();
 
@@ -147,10 +161,14 @@ public static class AppUpdateService
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
             var root = document.RootElement;
 
-            var latestTag = GetString(root, "tag_name");
-            var latestVersion = NormalizeVersionText(latestTag);
-            var asset = SelectPrimaryAsset(root, preferSelfContained);
-            var publishedAt = TryGetDateTimeOffset(root, "published_at");
+            var latestVersion = NormalizeVersionText(GetString(root, "version"));
+            if (latestVersion == "0.0.0")
+            {
+                throw new InvalidOperationException("version.json 里没有有效的 version 字段。");
+            }
+
+            var latestTag = "v" + latestVersion;
+            var assetName = SelectAssetName(root, preferSelfContained);
             var hasUpdate = CompareVersions(latestVersion, currentVersion) > 0;
 
             return new AppUpdateCheckResult
@@ -160,12 +178,14 @@ public static class AppUpdateService
                 CurrentVersion = currentVersion,
                 LatestVersion = latestVersion,
                 LatestTag = latestTag,
-                ReleaseName = GetString(root, "name"),
-                ReleaseNotes = GetString(root, "body"),
-                ReleasePageUrl = GetString(root, "html_url", ReleasePageUrl),
-                AssetName = asset.name,
-                AssetDownloadUrl = asset.downloadUrl,
-                PublishedAtUtc = publishedAt,
+                ReleaseName = $"OpenFinger {latestVersion}",
+                ReleaseNotes = GetString(root, "notes"),
+                ReleasePageUrl = GetString(root, "release_url", $"{ReleasePageUrl}/tag/{latestTag}"),
+                AssetName = assetName,
+                AssetDownloadUrl = string.IsNullOrWhiteSpace(assetName)
+                    ? string.Empty
+                    : $"{ReleaseDownloadPrefix}/{latestTag}/{assetName}",
+                PublishedAtUtc = TryGetDateTimeOffset(root, "published_at"),
                 Message = hasUpdate
                     ? $"发现新版本 {latestVersion}"
                     : $"当前已是最新版本 ({currentVersion})"
@@ -180,6 +200,24 @@ public static class AppUpdateService
                 Message = $"检查更新失败：{ex.Message}"
             };
         }
+    }
+
+    /// <summary>
+    /// 从 version.json 的 assets 里挑当前运行形态对应的包名。
+    /// 自包含版优先 self_contained，依赖 .NET 的版本用 dotnet；缺哪个就退回另一个。
+    /// </summary>
+    private static string SelectAssetName(JsonElement root, bool preferSelfContained)
+    {
+        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Object)
+        {
+            return string.Empty;
+        }
+
+        var primary = preferSelfContained ? "self_contained" : "dotnet";
+        var fallback = preferSelfContained ? "dotnet" : "self_contained";
+
+        var name = GetString(assets, primary);
+        return string.IsNullOrWhiteSpace(name) ? GetString(assets, fallback) : name;
     }
 
     public static async Task<AppPreparedUpdatePackage> PrepareUpdatePackageAsync(AppUpdateCheckResult update, CancellationToken cancellationToken = default)
@@ -317,60 +355,4 @@ public static class AppUpdateService
                || File.Exists(Path.Combine(baseDirectory, "clrjit.dll"));
     }
 
-    private static (string name, string downloadUrl) SelectPrimaryAsset(JsonElement root, bool preferSelfContained)
-    {
-        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
-        {
-            return (string.Empty, string.Empty);
-        }
-
-        var preferredLabel = preferSelfContained ? "-self-contained.zip" : "-dotnet.zip";
-        foreach (var asset in assets.EnumerateArray())
-        {
-            var name = GetString(asset, "name");
-            var url = GetString(asset, "browser_download_url");
-            if (name.StartsWith("OpenFinger-", StringComparison.OrdinalIgnoreCase)
-                && name.EndsWith(preferredLabel, StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(url))
-            {
-                return (name, url);
-            }
-        }
-
-        foreach (var asset in assets.EnumerateArray())
-        {
-            var name = GetString(asset, "name");
-            var url = GetString(asset, "browser_download_url");
-            if (preferSelfContained
-                && name.StartsWith("OpenFinger-", StringComparison.OrdinalIgnoreCase)
-                && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                && name.Contains("self-contained", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(url))
-            {
-                return (name, url);
-            }
-
-            if (!preferSelfContained
-                && name.StartsWith("OpenFinger-", StringComparison.OrdinalIgnoreCase)
-                && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                && !name.Contains("self-contained", StringComparison.OrdinalIgnoreCase)
-                && !name.Contains("setup", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(url))
-            {
-                return (name, url);
-            }
-        }
-
-        foreach (var asset in assets.EnumerateArray())
-        {
-            var name = GetString(asset, "name");
-            var url = GetString(asset, "browser_download_url");
-            if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(url))
-            {
-                return (name, url);
-            }
-        }
-
-        return (string.Empty, string.Empty);
-    }
 }

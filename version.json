@@ -1,0 +1,10 @@
+{
+  "version": "0.4.5",
+  "release_url": "https://github.com/ygczqx/OpenFinger/releases/tag/v0.4.5",
+  "notes": "POT 固件 0.3.6、IMU 固件 0.2.3；固件刷写页交互优化；修复验证设备失败与版本显示回跳。",
+  "published_at": "2026-12-17T22:00:00+08:00",
+  "assets": {
+    "self_contained": "OpenFinger-0.4.5-win-x64-self-contained.zip",
+    "dotnet": "OpenFinger-0.4.5-win-x64-dotnet.zip"
+  }
+}
