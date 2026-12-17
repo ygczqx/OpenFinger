@@ -1,8 +1,8 @@
 {
-  "id": "ofc-esp32s3-pot-0.3.5",
-  "display_name": "ESP32-S3 SuperMini POT 固件 0.3.5",
-  "target": "esp32s3",
-  "version": "0.3.5",
+  "id": "ofc-esp32c3-pot-0.3.6",
+  "display_name": "ESP32-C3 SuperMini POT 固件 0.3.6",
+  "target": "esp32c3",
+  "version": "0.3.6",
   "report_rate_hz": 30,
   "boot_hint": "如果设备没有自动进入下载模式，请按住 BOOT，轻按一次 RESET，再松开 BOOT。",
   "default_profile": {
