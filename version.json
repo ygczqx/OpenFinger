@@ -2,8 +2,9 @@
   "version": "0.4.5",
   "release_url": "https://github.com/ygczqx/OpenFinger/releases/tag/v0.4.5",
   "notes": "POT 固件升到 0.3.6，IMU 固件升到 0.2.3（ESP32-S3 / ESP32-C3 各一套）；修复：IMU 固件上报的 report_hz 取自 adcFps（电位器采样调度）；固件包下拉只显示与当前目标板型一致的包（S3 / C3 分开）；引脚配置卡片的「电池检测」改名为「其他功能」，并入追踪开关与震动反馈，一行 4 个选项",
-  "published_at": "2026-12-18T00:01:58+08:00",
+  "published_at": "2026-12-19T14:15:15+08:00",
   "assets": {
-    "self_contained": "OpenFinger-0.4.5-win-x64-self-contained.zip"
+    "self_contained": "OpenFinger-0.4.5-win-x64-self-contained.zip",
+    "dotnet": "OpenFinger-0.4.5-win-x64-dotnet.zip"
   }
 }

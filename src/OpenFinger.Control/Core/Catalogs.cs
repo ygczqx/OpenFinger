@@ -386,6 +386,10 @@ public sealed class FirmwareTargetDefinition
     public string Label { get; init; } = string.Empty;
     public IReadOnlyList<int> AdcPins { get; init; } = Array.Empty<int>();
     public IReadOnlyList<int> TrackingSwitchPins { get; init; } = Array.Empty<int>();
+
+    /// <summary>五指官方推荐引脚（拇指/食指/中指/无名指/小指）。</summary>
+    public IReadOnlyList<int> DefaultFingerPins { get; init; } = Array.Empty<int>();
+
     public int DefaultReportRateHz { get; init; } = 30;
     public string BootHint { get; init; } = string.Empty;
 }
@@ -395,18 +399,27 @@ public static class FirmwareTargetCatalog
     public const string Esp32C3 = "esp32c3";
     public const string Esp32S3 = "esp32s3";
 
-    // 引脚下拉列表统一成 GPIO1~13（ADC 类和开关类都一样）。
-    // 以前 C3 是 0~4 / 0~10、S3 是 1~10 / 1~14+48，换型号选项就会跳，而且选不到 11~13。
-    // 统一之后，能不能真的当 ADC 用取决于芯片和接线，由校验和实际读数兜底。
-    private static readonly int[] UnifiedPins = Enumerable.Range(1, 13).ToArray();
-    private static readonly int[] UnifiedSwitchPins = new[] { -1 }.Concat(UnifiedPins).ToArray();
+    // 引脚候选按芯片实际可用的 SuperMini 排针来给，不再两版共用一份：
+    //   ESP32-C3 SuperMini：GPIO0~10 + GPIO20~21（共 13 个）
+    //   ESP32-S3 SuperMini：GPIO1~13（共 13 个）
+    // 能不能真的当 ADC 用还取决于芯片和接线，由校验和实际读数兜底。
+    private static readonly int[] C3Pins = new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21 };
+    private static readonly int[] S3Pins = Enumerable.Range(1, 13).ToArray();
+
+    private static readonly int[] C3SwitchPins = new[] { -1 }.Concat(C3Pins).ToArray();
+    private static readonly int[] S3SwitchPins = new[] { -1 }.Concat(S3Pins).ToArray();
+
+    // 官方推荐的五指排布：C3 是 0~4，S3 是 1~5。
+    private static readonly int[] C3DefaultFingerPins = { 0, 1, 2, 3, 4 };
+    private static readonly int[] S3DefaultFingerPins = { 1, 2, 3, 4, 5 };
 
     private static readonly FirmwareTargetDefinition C3 = new()
     {
         Value = Esp32C3,
         Label = "ESP32-C3 SuperMini",
-        AdcPins = UnifiedPins,
-        TrackingSwitchPins = UnifiedSwitchPins,
+        AdcPins = C3Pins,
+        TrackingSwitchPins = C3SwitchPins,
+        DefaultFingerPins = C3DefaultFingerPins,
         DefaultReportRateHz = 30,
         BootHint = "如果设备没有自动进入下载模式，请按住 BOOT，轻按一次 RESET，再松开 BOOT。"
     };
@@ -415,8 +428,9 @@ public static class FirmwareTargetCatalog
     {
         Value = Esp32S3,
         Label = "ESP32-S3 SuperMini",
-        AdcPins = UnifiedPins,
-        TrackingSwitchPins = UnifiedSwitchPins,
+        AdcPins = S3Pins,
+        TrackingSwitchPins = S3SwitchPins,
+        DefaultFingerPins = S3DefaultFingerPins,
         DefaultReportRateHz = 30,
         BootHint = "ESP32-S3 第一次刷写时可能需要手动进入下载模式：按住 BOOT，轻按一次 RESET，再松开 BOOT。"
     };
@@ -474,7 +488,10 @@ public static class FirmwareTargetCatalog
     public static FirmwareConfig CreateDefaultConfig(string? target)
     {
         var definition = Get(target);
-        var pins = definition.AdcPins.ToArray();
+        // 优先用板型自己的推荐五指引脚（C3 0~4 / S3 1~5），没有才退回 AdcPins 前五个。
+        var pins = definition.DefaultFingerPins.Count >= 5
+            ? definition.DefaultFingerPins.ToArray()
+            : definition.AdcPins.ToArray();
         return new FirmwareConfig
         {
             Target = definition.Value,

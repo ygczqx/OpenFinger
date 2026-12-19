@@ -88,10 +88,12 @@ public partial class ImuPinConfigPanel : UserControl
     /// <param name="sclList">形如 "-1,2,4,-1,-1,-1"</param>
     /// <param name="mapList">形如 "x,y,z|x,-z,y|..."</param>
     /// <param name="defaultMap">列表缺失时的兜底映射</param>
-    public void Initialize(string? sdaList, string? sclList, string? mapList, string defaultMap)
+    /// <param name="target">目标板型；决定引脚候选（C3 与 S3 的排针不同）。</param>
+    public void Initialize(string? sdaList, string? sclList, string? mapList, string defaultMap, string? target = null)
     {
         var pins = new List<PinOption> { new() { Value = "-1", Label = "不使用" } };
-        pins.AddRange(Enumerable.Range(1, 13).Select(i => new PinOption { Value = i.ToString(), Label = $"GPIO{i}" }));
+        pins.AddRange(FirmwareTargetCatalog.Get(target).AdcPins
+            .Select(pin => new PinOption { Value = pin.ToString(), Label = $"GPIO{pin}" }));
 
         var maps = BuildMapOptions();
         var sdaValues = ParsePinList(sdaList);

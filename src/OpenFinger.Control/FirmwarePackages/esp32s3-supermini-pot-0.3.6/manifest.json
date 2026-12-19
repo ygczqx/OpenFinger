@@ -19,7 +19,9 @@
     "joystick_sw_pin": -1,
     "button_system_pin": -1,
     "button_a_pin": -1,
-    "button_b_pin": -1
+    "button_b_pin": -1,
+    "battery_adc_pin": -1,
+    "battery_charge_pin": -1
   },
   "bootloader": {
     "file": "bootloader.bin",

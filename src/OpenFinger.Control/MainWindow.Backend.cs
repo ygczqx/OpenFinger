@@ -471,6 +471,12 @@ public partial class MainWindow
             // 先按新板型筛选可选包，再应用默认值，避免把旧板型的包默认值套进来
             RebuildVisibleFirmwarePackages();
             ApplyPackageSelectionDefaults(forcePackageDefaults: true, forceReportRate: true);
+
+            // 引脚下拉的候选项刚按新板型重建过，必须让面板用新集合重新绑定，
+            // 否则切到 C3 后下拉里还是 S3 的 GPIO1~13。
+            _firmwarePinPanelsInitialized = false;
+            SyncFirmwarePinConfigPanels();
+
             RefreshUiFromState();
             return;
         }
@@ -1543,7 +1549,8 @@ public partial class MainWindow
                     status.ImuSdaList,
                     status.ImuSclList,
                     status.ImuMapList,
-                    "x,y,z");
+                    "x,y,z",
+                    FirmwareTargetCatalog.NormalizeTarget(status.BoardTarget ?? _vm.FirmwareTarget));
 
                 // 回报率也一并读回来：IMU 固件用的是 imu_hz（30/50/100），
                 // 不要再去动 FirmwareReportRateHz —— 那是 POT 的 report_hz，
@@ -1650,7 +1657,8 @@ public partial class MainWindow
                 _vm.FirmwareImuSdaList,
                 _vm.FirmwareImuSclList,
                 _vm.FirmwareImuMapList,
-                string.IsNullOrWhiteSpace(_vm.FirmwareImuMap) ? "x,y,z" : _vm.FirmwareImuMap);
+                string.IsNullOrWhiteSpace(_vm.FirmwareImuMap) ? "x,y,z" : _vm.FirmwareImuMap,
+                _vm.FirmwareTarget);
         }
         else
         {
@@ -3182,11 +3190,15 @@ public partial class MainWindow
 
         _vm.FirmwareOptionalAdcPinOptions.Clear();
         _vm.FirmwareOptionalAdcPinOptions.Add(new FirmwarePinOption { Value = -1, Label = "不使用摇杆轴" });
-            _vm.FirmwareBatteryAdcPinOptions.Add(new FirmwarePinOption { Value = -1, Label = "不使用电池检测" });
+
+        // 电池检测也要跟着板型重建；原来漏了 Clear()，换板型后列表会越来越长。
+        _vm.FirmwareBatteryAdcPinOptions.Clear();
+        _vm.FirmwareBatteryAdcPinOptions.Add(new FirmwarePinOption { Value = -1, Label = "不使用电池检测" });
+
         foreach (var pin in definition.AdcPins)
         {
             _vm.FirmwareOptionalAdcPinOptions.Add(new FirmwarePinOption { Value = pin, Label = $"GPIO{pin}" });
-                _vm.FirmwareBatteryAdcPinOptions.Add(new FirmwarePinOption { Value = pin, Label = $"GPIO{pin}" });
+            _vm.FirmwareBatteryAdcPinOptions.Add(new FirmwarePinOption { Value = pin, Label = $"GPIO{pin}" });
         }
 
         _vm.FirmwareOptionalSwitchPinOptions.Clear();
